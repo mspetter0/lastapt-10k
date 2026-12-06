@@ -1,0 +1,164 @@
+# 🏢 최후의 아파트 1만 · `lastapt-10k`
+
+> 팔로워 1명 = 1세대. **A~J동 × 100층 × 10호 = 10,000세대**.
+> 빈 호수를 골라 **임시 입주권**을 받고, `@lastapt_10k` 팔로우 확인 후 **정식 입주권**으로 확정됩니다.
+
+- 공개 사이트: `index.html`
+- 관리자 콘솔: `admin.html` (비밀번호 인증)
+- 순수 정적 HTML/CSS/JS → **GitHub Pages** 그대로 배포 가능
+- 저장소는 **Mock(localStorage) / 로컬 서버 / Supabase / Google Apps Script** 4가지 어댑터
+
+---
+
+## 1. 폴더 구조
+
+```
+lastapt-10k/
+├─ index.html                 # 공개 사이트 (배치도·청약·입주권 조회)
+├─ admin.html                 # 관리자 콘솔 (승인·회수·CSV)
+├─ assets/
+│  ├─ css/app.css             # 공통 디자인 (다크/도시/아파트)
+│  ├─ css/admin.css           # 관리자 전용
+│  └─ js/
+│     ├─ config.js            # ★ 저장소 선택 (backend)
+│     ├─ db.js                # ★ DB 어댑터 4종 + 공통 규칙
+│     ├─ card.js              # 입주권 카드 Canvas(1080×1440) → PNG
+│     ├─ app.js               # 공개 사이트 로직
+│     └─ admin.js             # 관리자 로직
+├─ server/
+│  ├─ local_server.py         # 로컬 테스트 서버 (정적 파일 + /api)
+│  └─ config.json             # 로컬 관리자 비밀번호 (기본 lastapt1010)
+├─ supabase/schema.sql        # Supabase 테이블·RLS·RPC 함수
+├─ apps-script/Code.gs        # Google Sheets 백엔드
+└─ tests/e2e.py               # Playwright E2E (110개 체크)
+```
+
+## 2. 로컬에서 바로 실행
+
+```bash
+python3 server/local_server.py          # http://localhost:8081
+# 관리자: http://localhost:8081/admin.html  (기본 비밀번호 lastapt1010)
+```
+
+- 서버 없이 화면만 보고 싶으면 `index.html`을 브라우저로 열어도 됩니다(기본 `backend: 'mock'` → localStorage).
+- `?backend=local` 을 붙이면 로컬 서버 API를 사용합니다. (예: `http://localhost:8081/index.html?backend=local`)
+- 데이터 파일: `server/data.json` (git 제외). 지우면 초기화됩니다.
+
+## 3. GitHub Pages 배포
+
+1. 이 폴더를 `mspetter0/lastapt-10k` 의 `main` 에 push
+2. 저장소 **Settings → Pages → Source: Deploy from a branch → `main` / `/ (root)`**
+3. 주소: `https://mspetter0.github.io/lastapt-10k/`
+   관리자: `https://mspetter0.github.io/lastapt-10k/admin.html`
+
+> 현재 기본값은 `mock` 입니다. **mock은 방문자 브라우저에만 저장되므로** 여러 사람이 같은 명부를 보려면 아래 4번(Supabase) 또는 5번(GAS)을 연결해야 합니다.
+> 로컬 서버는 GitHub Pages에서 돌릴 수 없습니다(정적 호스팅). 개발·검증용입니다.
+
+## 4. Supabase 연결 (권장 · 무료 플랜)
+
+1. https://supabase.com → New project (무료)
+2. **SQL Editor** 에 `supabase/schema.sql` 전체를 붙여 실행
+   - 파일 안 `CHANGE-ME-admin-key` 를 **관리자 비밀번호**로 먼저 바꿔 두세요.
+3. **Project Settings → API** 에서 `Project URL` 과 `anon public` 키 복사
+4. `assets/js/config.js` 수정
+
+```js
+window.LASTAPT_CONFIG = {
+  backend: 'supabase',
+  supabase: {
+    url: 'https://xxxxxxxx.supabase.co',
+    anonKey: 'eyJhbGciOi...'
+  }
+};
+```
+
+5. `admin.html` 에서 2번에서 정한 비밀번호로 로그인
+
+**구조 요약**
+
+| 항목 | 내용 |
+| --- | --- |
+| `units` | 세대 1건 = 신청 1건. `status` = `PENDING` / `CONFIRMED` / `REVOKED` |
+| 중복 방지 | 부분 유니크 인덱스 2개 (살아있는 행만): `unit_code`, `handle` |
+| 공개 읽기 | RLS 정책 `units_public_read` — `PENDING`·`CONFIRMED` 만 SELECT 허용 |
+| 쓰기 | 테이블 직접 쓰기 정책 없음 → **RPC 함수만** 가능 |
+| 관리자 | `app_config.admin_key` 와 요청 헤더 `x-admin-key` 비교 (`is_admin`) |
+| 입주번호 | `resident_seq` 시퀀스 → `10K-0001` 형식 |
+
+> 무료 플랜은 프로젝트가 일정 기간 미사용이면 일시정지될 수 있습니다. 관리자 페이지를 주 1회라도 열면 유지됩니다.
+
+## 5. Google Apps Script + Sheets 연결 (대안)
+
+1. 새 스프레드시트 → **확장 프로그램 → Apps Script**
+2. `apps-script/Code.gs` 전체를 붙여넣기 → `setup()` 실행(권한 승인)
+3. **배포 → 새 배포 → 웹 앱**
+   - 실행 계정: **나**
+   - 액세스 권한: **모든 사용자**
+4. 배포 URL(`.../exec`)을 `config.js` 에
+
+```js
+window.LASTAPT_CONFIG = { backend: 'gas', gas: { url: 'https://script.google.com/macros/s/.../exec' } };
+```
+
+5. 관리자 비밀번호: **프로젝트 설정 → 스크립트 속성 → `ADMIN_KEY`** (기본 `lastapt1010`)
+
+- 요청은 CORS preflight를 피하려고 `Content-Type: text/plain` 으로 전송합니다.
+- 세대가 수천 건을 넘으면 시트 읽기 속도가 느려집니다(소규모 운영 권장).
+
+## 6. 저장소 어댑터 (`db.js`)
+
+모든 백엔드는 같은 인터페이스를 구현합니다. 새 저장소를 붙이려면 이 규칙만 맞추면 됩니다.
+
+| 메서드 | 설명 |
+| --- | --- |
+| `listUnits()` | 살아있는 세대 전체 (`PENDING`+`CONFIRMED`) |
+| `apply({dong,floor,unit,handle,role})` | 임시 입주권 발급 (`PENDING`) |
+| `lookup(handle)` | 아이디로 내 입주권 조회 (회수 기록 포함) |
+| `adminLogin(pw)` | 관리자 인증 |
+| `adminList(status)` | `PENDING` / `CONFIRMED` / `REVOKED` / `ALL` |
+| `adminApprove(ids)` | 정식 확정 + 입주번호 발급 |
+| `adminRevoke(ids, mode)` | `revoke`=회수(기록 유지), `clear`=빈 호수로 복원(삭제) |
+
+공통 규칙(모든 백엔드 동일):
+- 아이디는 소문자 정규화, `@` 자동 부착, `^@[a-z0-9._]{2,30}$`
+- 역할 2~60자
+- 살아있는 신청 기준 **호수 1개 = 1건**, **아이디 1개 = 1건**
+- 등급: 90~100F `ROYAL` / 50~89F `MIDDLE` / 1~49F `BASE`
+- 회수된 기록은 호수·아이디를 다시 사용할 수 있음
+
+## 7. 입주권 카드
+
+- Canvas 1080×1440 → `PNG로 저장` 버튼으로 다운로드 (`최후의아파트_입주권_임시_A-100-1.png`)
+- 표기: 동·층·호, 등급, 아이디, 역할, 접수번호, 입주번호(정식), 발급일
+- 상태별 색: 임시(앰버) / 정식(골드) / 회수(레드) + 워터마크
+- 관리자 승인 후 본인 아이디로 `내 입주권` 조회 → **정식 카드 재발급** 가능
+
+## 8. 관리자 콘솔
+
+- **임시 대기**: 신청 목록, 아이디 복사(⧉), 인스타 바로 열기(↗), 개별/일괄 승인
+- **정식 입주자**: 검색, 회수
+- **회수**: 기록 삭제
+- **통계**: 정식/임시/잔여/회수/총 세대
+- **CSV 내보내기**: 현재 탭 기준, 엑셀에서 바로 열리는 UTF-8 BOM
+- 회수 방식 선택: `입주권 회수(기록 유지)` 또는 `빈 호수로 복원(기록 삭제)`
+
+## 9. 테스트
+
+```bash
+python3 tests/e2e.py            # mock + local 두 백엔드, 110개 체크
+python3 tests/e2e.py --backend local
+```
+
+검증 범위: 임시 신청 → 카드 PNG(1080×1440) 다운로드 → 중복 호수/아이디 차단 → 관리자 오답/정답 로그인 → 아이디 복사·인스타 링크 → 승인·입주번호 발급 → 공개 반영 → 정식 카드 재발급 → CSV → 회수 → 빈 호수 복원 → 모바일 390×844 / PC 1440×900 레이아웃 겹침 0·가로 넘침 0.
+
+## 10. 운영 주의
+
+- **mock 모드는 데모 전용**입니다. `config.js`의 `mock.adminKey`는 소스에 그대로 보이므로 실제 운영에 쓰지 마세요.
+- Supabase/GAS/로컬 서버의 관리자 비밀번호는 각 서비스 쪽에만 두고, 프런트엔드 코드에는 넣지 않습니다(입력값은 sessionStorage에만 보관).
+- 공개 명부에 **인스타그램 아이디와 역할**이 노출됩니다. 신청 화면과 인스타 공지에 이 점을 안내하세요.
+- 인스타그램 API로 팔로우 상태를 자동 확인할 수 없어 **승인은 수동**입니다(요청서의 “운영자가 확인 후 클릭 1번” 방식).
+- 1만 세대가 차면 2단지 확장을 염두에 두고 `units.dong` 을 `A~J` 로 제한해 두었습니다.
+
+---
+
+문의·수정: 「최후의 아파트 1만」 운영 계정 `@lastapt_10k`

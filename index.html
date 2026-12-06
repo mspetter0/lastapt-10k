@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<title>최후의 아파트 1만 — 입주 청약</title>
+<meta name="description" content="A~J동 100층 10호, 총 10,000세대. 팔로워 1명 = 1세대. 빈 호수를 골라 임시 입주권을 받고, 팔로우 확인 후 정식 입주권이 발급됩니다." />
+<meta property="og:title" content="최후의 아파트 1만" />
+<meta property="og:description" content="10,000세대가 입주해야 성문이 닫힙니다. @lastapt_10k" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b0f19'/%3E%3Crect x='14' y='14' width='12' height='12' fill='%23fbbf24'/%3E%3Crect x='38' y='14' width='12' height='12' fill='%2338bdf8'/%3E%3Crect x='14' y='38' width='12' height='12' fill='%23fbbf24'/%3E%3Crect x='38' y='38' width='12' height='12' fill='%23ef4444'/%3E%3C/svg%3E" />
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
+<link rel="stylesheet" href="assets/css/app.css" />
+</head>
+<body>
+<div class="page-glow" aria-hidden="true"></div>
+
+<header class="topbar">
+  <a class="brand" href="./" aria-label="최후의 아파트 1만 홈">
+    <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+    <span class="brand-text">
+      <strong>최후의 아파트 1만</strong>
+      <small>LAST APT · 10,000 UNITS</small>
+    </span>
+  </a>
+  <nav class="top-actions">
+    <button class="ghost-btn" id="btn-lookup-open" type="button">🔑 내 입주권</button>
+    <a class="ghost-btn" href="admin.html">🛠 관리자</a>
+  </nav>
+</header>
+
+<main class="wrap">
+  <section class="hero">
+    <div class="hero-copy">
+      <span class="badge"><span class="dot-live" aria-hidden="true"></span><span id="live-badge-text">입주 청약 실시간 가동 중</span></span>
+      <h1>최후의 아파트 <span class="accent">1만</span></h1>
+      <p class="sub">팔로워 1명 = 1세대. 10,000세대가 모두 입주해야 마지막 성문이 닫힙니다.<br />
+        빈 창문을 골라 <b>임시 입주권</b>을 받고, <a class="inline-link" href="https://instagram.com/lastapt_10k" target="_blank" rel="noopener">@lastapt_10k</a> 팔로우 확인 후 <b>정식 입주권</b>으로 확정됩니다.</p>
+      <div class="hero-chips">
+        <span class="chip">🏢 A~J동 · 100층 · 10호</span>
+        <span class="chip">👑 로열층 90~100F</span>
+        <span class="chip">🔒 101F 0호 관리소장실</span>
+      </div>
+    </div>
+    <div class="hero-art" aria-hidden="true">
+      <div class="art-tower art-a"></div>
+      <div class="art-tower art-b"></div>
+      <div class="art-tower art-c"></div>
+      <div class="art-red-window">101</div>
+      <div class="art-caption">성문이 닫히기 전부터<br />불이 켜져 있던 창</div>
+    </div>
+  </section>
+
+  <section class="stats-card" aria-label="입주 현황">
+    <div class="stats-top">
+      <div>
+        <span class="count-big" id="occ-count">0</span>
+        <span class="count-total">/ 10,000 세대 입주</span>
+      </div>
+      <div class="pct-wrap">
+        <span class="count-total" id="pct-text">0.00%</span>
+      </div>
+    </div>
+    <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="10000" aria-valuenow="0" id="progress-bar">
+      <div class="progress-fill" id="progress-fill"></div>
+    </div>
+    <div class="stats-grid">
+      <div class="stat-pill">
+        <div class="stat-label">정식 입주</div>
+        <div class="stat-val" id="confirmed-count">0</div>
+      </div>
+      <div class="stat-pill">
+        <div class="stat-label">임시 입주권 대기</div>
+        <div class="stat-val pending-val" id="pending-count">0</div>
+      </div>
+      <div class="stat-pill">
+        <div class="stat-label">잔여 세대</div>
+        <div class="stat-val" id="rem-count">10,000</div>
+      </div>
+      <div class="stat-pill">
+        <div class="stat-label">로열층 (90~100F)</div>
+        <div class="stat-val royal-val" id="royal-count">0 / 1,000</div>
+      </div>
+    </div>
+  </section>
+
+  <button class="mystery-bar" id="mystery-btn" type="button">
+    <span class="mystery-left">
+      <span class="red-window" aria-hidden="true">101</span>
+      <span class="mystery-text">
+        <strong>⚠️ 101층 관리소장실 (0호) — 이미 점등됨</strong>
+        <span>입주자: ??? · 성문이 열리기 전부터 불이 켜져 있던 유일한 세대</span>
+      </span>
+    </span>
+    <span class="mystery-more" aria-hidden="true">보기 ›</span>
+  </button>
+
+  <section class="controls" aria-label="배치도 필터">
+    <div class="dong-strip" id="dong-strip" role="tablist" aria-label="동 선택"></div>
+    <div class="filter-row">
+      <div class="zone-tabs" role="tablist" aria-label="층 구간">
+        <button class="zone-btn active" data-zone="royal" type="button">👑 로열층 90~100F</button>
+        <button class="zone-btn" data-zone="mid" type="button">중층 50~89F</button>
+        <button class="zone-btn" data-zone="low" type="button">저층 1~49F</button>
+      </div>
+      <div class="search-wrap">
+        <input class="search-box" id="search-input" type="search" placeholder="호수 · 아이디 · 역할 검색" aria-label="호수, 아이디, 역할 검색" />
+      </div>
+    </div>
+  </section>
+
+  <div class="main-grid">
+    <section class="tower-card" aria-label="입주 배치도">
+      <div class="tower-head">
+        <div>
+          <h2 class="tower-name" id="tower-title">A동 입주 배치도</h2>
+          <p class="tower-sub" id="tower-sub">90~100층 · 1~10호</p>
+        </div>
+        <div class="legend" aria-label="범례">
+          <span class="lg-item"><span class="lg-box empty"></span>빈집</span>
+          <span class="lg-item"><span class="lg-box pending"></span>임시</span>
+          <span class="lg-item"><span class="lg-box occ"></span>정식</span>
+          <span class="lg-item"><span class="lg-box royal"></span>로열</span>
+        </div>
+      </div>
+      <div class="floors-wrap" id="floors-wrap"></div>
+      <p class="tower-foot">창문을 누르면 그 세대의 입주 신청서가 열립니다. <span id="zone-foot-count"></span></p>
+    </section>
+
+    <section class="feed-card" aria-label="입주 확정 명단">
+      <div class="feed-title">
+        <h2>🔑 입주 확정 명단</h2>
+        <span class="feed-cnt" id="feed-cnt">0세대</span>
+      </div>
+      <div class="feed-list" id="feed-list"></div>
+    </section>
+  </div>
+
+  <section class="notice-card">
+    <h2>입주 안내</h2>
+    <ol>
+      <li><b>빈 호수 선택</b> — 동·층·호수를 고르면 등급(로열/미들/베이스)이 정해집니다.</li>
+      <li><b>임시 입주권 발급</b> — 인스타그램 아이디와 아파트에서 맡을 역할을 적으면 바로 카드 PNG가 나옵니다.</li>
+      <li><b>팔로우 확인 → 정식 입주권</b> — <a class="inline-link" href="https://instagram.com/lastapt_10k" target="_blank" rel="noopener">@lastapt_10k</a>를 팔로우하면 운영자가 확인 후 정식 입주권으로 확정합니다.</li>
+      <li><b>조회·재발급</b> — 아이디로 언제든 정식 입주권 카드를 다시 저장할 수 있습니다. 언팔로우 시 회수됩니다.</li>
+    </ol>
+    <p class="notice-fine">한 아이디당 한 세대, 한 세대당 한 입주자입니다. 이미 신청한 아이디는 다른 호수에 중복 신청할 수 없습니다.</p>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <span>🏢 「최후의 아파트 1만」 팬 참여형 세계관 프로젝트</span>
+  <span class="foot-mode" id="foot-mode" hidden></span>
+  <span class="foot-links">
+    <a href="https://instagram.com/lastapt_10k" target="_blank" rel="noopener">@lastapt_10k</a>
+    <span class="dot-sep">·</span>
+    <a href="admin.html">관리자</a>
+  </span>
+</footer>
+
+<!-- 입주 신청 모달 -->
+<div class="modal-bg" id="apply-modal" role="dialog" aria-modal="true" aria-labelledby="apply-title">
+  <div class="modal">
+    <div class="modal-head">
+      <div>
+        <h3 id="apply-title">A동 100층 1호</h3>
+        <p class="modal-sub" id="apply-sub">로열층 · 빈 세대</p>
+      </div>
+      <button class="icon-btn" type="button" data-close="apply-modal" aria-label="닫기">✕</button>
+    </div>
+    <div class="grade-banner" id="apply-grade">ROYAL · 로열층</div>
+    <form id="apply-form" novalidate>
+      <div class="field">
+        <label for="inp-handle">인스타그램 아이디 <span class="req">필수</span></label>
+        <input id="inp-handle" name="handle" type="text" inputmode="text" autocomplete="off" placeholder="@lastapt_10k" maxlength="31" />
+        <p class="field-hint">팔로우 확인에 사용합니다. 공개 명단에 표시됩니다.</p>
+      </div>
+      <div class="field">
+        <label for="inp-role">아파트에서 맡을 역할 / 가져올 것 <span class="req">필수</span></label>
+        <input id="inp-role" name="role" type="text" autocomplete="off" placeholder="예: 옥상 삼겹살집 사장 (불판 50개)" maxlength="60" />
+        <p class="field-hint">10~60자 이내로 적어 주세요. 카드에 그대로 인쇄됩니다.</p>
+      </div>
+      <p class="form-error" id="apply-error" role="alert" hidden></p>
+      <div class="modal-actions">
+        <button class="btn btn-cancel" type="button" data-close="apply-modal">닫기</button>
+        <button class="btn btn-save" type="submit" id="btn-apply">임시 입주권 받기</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- 입주권 카드 모달 -->
+<div class="modal-bg" id="card-modal" role="dialog" aria-modal="true" aria-labelledby="card-title">
+  <div class="modal modal-card">
+    <div class="modal-head">
+      <div>
+        <h3 id="card-title">임시 입주권</h3>
+        <p class="modal-sub" id="card-sub">A동 100층 1호</p>
+      </div>
+      <button class="icon-btn" type="button" data-close="card-modal" aria-label="닫기">✕</button>
+    </div>
+    <div class="card-frame">
+      <canvas id="card-canvas" width="1080" height="1440" aria-label="입주권 카드 이미지"></canvas>
+    </div>
+    <p class="card-note" id="card-note"></p>
+    <div class="modal-actions">
+      <button class="btn btn-cancel" type="button" data-close="card-modal">닫기</button>
+      <button class="btn btn-save" type="button" id="btn-download">⬇ PNG로 저장</button>
+    </div>
+    <div class="card-more" id="card-more" hidden>
+      <span>팔로우 확인 전이라 임시 입주권입니다.</span>
+      <a href="https://instagram.com/lastapt_10k" target="_blank" rel="noopener">@lastapt_10k 팔로우하기 ›</a>
+    </div>
+  </div>
+</div>
+
+<!-- 내 입주권 조회 모달 -->
+<div class="modal-bg" id="lookup-modal" role="dialog" aria-modal="true" aria-labelledby="lookup-title">
+  <div class="modal">
+    <div class="modal-head">
+      <div>
+        <h3 id="lookup-title">내 입주권 조회</h3>
+        <p class="modal-sub">신청한 인스타그램 아이디로 카드를 다시 발급합니다.</p>
+      </div>
+      <button class="icon-btn" type="button" data-close="lookup-modal" aria-label="닫기">✕</button>
+    </div>
+    <form id="lookup-form" novalidate>
+      <div class="field">
+        <label for="lookup-handle">인스타그램 아이디</label>
+        <input id="lookup-handle" type="text" autocomplete="off" placeholder="@lastapt_10k" maxlength="31" />
+      </div>
+      <p class="form-error" id="lookup-error" role="alert" hidden></p>
+      <div class="modal-actions">
+        <button class="btn btn-cancel" type="button" data-close="lookup-modal">닫기</button>
+        <button class="btn btn-save" type="submit">조회하기</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+<script src="assets/js/config.js"></script>
+<script src="assets/js/db.js"></script>
+<script src="assets/js/card.js"></script>
+<script src="assets/js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,466 @@
+#!/usr/bin/env python3
+"""
+최후의 아파트 1만 · E2E 전수 검증 (Playwright / Chromium)
+
+  python3 tests/e2e.py                 # mock + local 두 백엔드 모두
+  python3 tests/e2e.py --backend mock  # 하나만
+
+검증 항목
+  1) 임시 신청 → 임시 입주권 카드 PNG 생성/다운로드
+  2) 중복 호수·중복 아이디 차단
+  3) 관리자 로그인(오답/정답) → 대기 목록 → 아이디 복사/인스타 링크
+  4) 클릭 1번 승인 → 입주번호 발급 → 정식 카드 조회/다운로드
+  5) CSV 내보내기
+  6) 회수(REVOKED) → 빈 호수 복원 → 조회 불가
+  7) 모바일 390×844 / PC 1440×900 레이아웃 겹침 0, 가로 넘침 0
+"""
+import argparse
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from contextlib import contextmanager
+from pathlib import Path
+
+# Playwright가 쓰는 Chromium이 필요한 공유 라이브러리를 찾도록 (워크스페이스 환경)
+_LIBS = '/workspace/.chromedeps/root/usr/lib/x86_64-linux-gnu'
+if os.path.isdir(_LIBS):
+    os.environ['LD_LIBRARY_PATH'] = _LIBS + (':' + os.environ.get('LD_LIBRARY_PATH', '') if os.environ.get('LD_LIBRARY_PATH') else '')
+
+from playwright.sync_api import sync_playwright  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent.parent
+SHOTS = Path(__file__).resolve().parent / 'shots'
+SHOTS.mkdir(parents=True, exist_ok=True)
+ADMIN_PW = 'lastapt1010'
+HANDLE = '@e2e_tester'
+HANDLE2 = '@e2e_second'
+
+RESULTS = []
+
+
+def check(name, cond, detail=''):
+    ok = bool(cond)
+    RESULTS.append((name, ok, detail))
+    print(('  PASS  ' if ok else '  FAIL  ') + name + (('  · ' + str(detail)) if detail else ''))
+    return ok
+
+
+@contextmanager
+def local_server(port, data_path):
+    env = os.environ.copy()
+    env['LASTAPT_DATA'] = str(data_path)
+    env['PORT'] = str(port)
+    proc = subprocess.Popen(
+        [sys.executable, str(ROOT / 'server' / 'local_server.py'), '--port', str(port)],
+        env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    url = 'http://127.0.0.1:%d/api/health' % port
+    for _ in range(60):
+        try:
+            with urllib.request.urlopen(url, timeout=0.5) as r:
+                if r.status == 200:
+                    break
+        except Exception:
+            time.sleep(0.15)
+    try:
+        yield 'http://127.0.0.1:%d' % port
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            proc.kill()
+
+
+def shot(page, name):
+    path = SHOTS / (name + '.png')
+    page.screenshot(path=str(path), full_page=True)
+    return str(path)
+
+
+def png_size(path):
+    data = Path(path).read_bytes()
+    if data[:8] != b'\x89PNG\r\n\x1a\n':
+        return None
+    w, h = struct.unpack('>II', data[16:24])
+    return {'w': w, 'h': h, 'bytes': len(data)}
+
+
+def index_url(base, backend):
+    suffix = '' if backend == 'mock' else '?backend=' + backend
+    return base + '/index.html' + suffix
+
+
+def open_index(page, base, backend):
+    page.goto(index_url(base, backend), wait_until='domcontentloaded')
+    page.wait_for_selector('#floors-wrap .unit', timeout=20000)
+    page.wait_for_function("document.body.dataset.ready === '1'", timeout=20000)
+
+
+def open_admin(page, base, backend):
+    suffix = '' if backend == 'mock' else '?backend=' + backend
+    page.goto(base + '/admin.html' + suffix, wait_until='domcontentloaded')
+    page.wait_for_function("document.body.dataset.ready === '1'", timeout=20000)
+
+
+def wait_text(page, selector, text, timeout=15000):
+    page.wait_for_function(
+        "([sel, txt]) => { const el = document.querySelector(sel); return el && el.textContent.trim() === txt; }",
+        arg=[selector, text], timeout=timeout,
+    )
+
+
+def cell(page, unit_no):
+    """100F 의 unit_no 호 셀 (기본 로열층 뷰 첫 줄)"""
+    return page.locator('.floor-row').first.locator('.unit').nth(unit_no - 1)
+
+
+def apply_unit(page, unit_no, handle, role):
+    cell(page, unit_no).click()
+    page.wait_for_selector('#apply-modal.open')
+    page.fill('#inp-handle', handle)
+    page.fill('#inp-role', role)
+    page.click('#btn-apply')
+
+
+def login(page, password):
+    page.fill('#admin-pw', password)
+    page.click('#btn-login')
+
+
+def layout_report(page, selectors):
+    return page.evaluate(
+        """(sels) => sels.map(s => {
+            const el = document.querySelector(s);
+            if (!el) return { s, missing: true };
+            const r = el.getBoundingClientRect();
+            return { s, x: r.x, y: r.y, w: r.width, h: r.height,
+                     sw: el.scrollWidth, cw: el.clientWidth };
+        })""", selectors)
+
+
+def check_layout(page, selectors, label, expect_side_by_side=None):
+    data = layout_report(page, selectors)
+    missing = [d['s'] for d in data if d.get('missing')]
+    check(label + ' · 주요 섹션 모두 존재', not missing, missing)
+
+    overflow = [d['s'] for d in data if not d.get('missing') and d['sw'] > d['cw'] + 1]
+    check(label + ' · 섹션 가로 넘침 없음', not overflow, overflow)
+
+    doc = page.evaluate("() => ({sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth})")
+    check(label + ' · 문서 가로 스크롤 없음', doc['sw'] <= doc['cw'] + 1, doc)
+
+    overlaps = []
+    items = [d for d in data if not d.get('missing')]
+    for i in range(len(items)):
+        for j in range(i + 1, len(items)):
+            a, b = items[i], items[j]
+            ix = min(a['x'] + a['w'], b['x'] + b['w']) - max(a['x'], b['x'])
+            iy = min(a['y'] + a['h'], b['y'] + b['h']) - max(a['y'], b['y'])
+            if ix > 1 and iy > 1:
+                overlaps.append((a['s'], b['s'], round(ix, 1), round(iy, 1)))
+    check(label + ' · 섹션 겹침 0', not overlaps, overlaps)
+
+    if expect_side_by_side:
+        a = next(d for d in items if d['s'] == expect_side_by_side[0])
+        b = next(d for d in items if d['s'] == expect_side_by_side[1])
+        check(label + ' · 배치도/명단 나란히 배치', a['x'] + a['w'] <= b['x'] + 1 or b['x'] + b['w'] <= a['x'] + 1,
+              (a['x'], a['w'], b['x'], b['w']))
+    return doc
+
+
+# ------------------------------------------------------------
+# 메인 시나리오
+# ------------------------------------------------------------
+def run_flow(pw, base, backend):
+    print('\n=== [%s] 모바일 390×844 시나리오 ===' % backend)
+    browser = pw.chromium.launch(args=['--no-sandbox'])
+    ctx = browser.new_context(viewport={'width': 390, 'height': 844}, permissions=['clipboard-read', 'clipboard-write'])
+    ctx.route('https://cdn.jsdelivr.net/**', lambda route: route.abort())
+    page = ctx.new_page()
+    page.on('dialog', lambda d: d.accept())
+    q = '' if backend == 'mock' else '?backend=' + backend
+
+    # ---- 1. 공개 사이트 ----
+    open_index(page, base, backend)
+    check('[%s] 총 세대 10,000 표기' % backend, '10,000' in page.inner_text('.stats-top'), page.inner_text('.stats-top').replace('\n', ' '))
+    check('[%s] 채널명 표기' % backend, '최후의 아파트 1만' in page.inner_text('.brand'))
+    check('[%s] 초기 정식 0세대' % backend, page.inner_text('#confirmed-count').strip() == '0')
+    rows = page.locator('.floor-row').count()
+    check('[%s] 로열층 11개 층 렌더' % backend, rows == 11, rows)
+    cells = page.locator('.floor-row').first.locator('.unit').count()
+    check('[%s] 한 층 10호 렌더' % backend, cells == 10, cells)
+
+    # ---- 2. 임시 신청 ----
+    apply_unit(page, 1, HANDLE, '옥상 삼계탕집 사장')
+    page.wait_for_selector('#card-modal.open', timeout=15000)
+    check('[%s] 임시 입주권 카드 모달' % backend, page.inner_text('#card-title').strip() == '임시 입주권',
+          page.inner_text('#card-title'))
+    check('[%s] 카드에 세대 표기' % backend, 'A동 100층 1호' in page.inner_text('#card-sub'), page.inner_text('#card-sub'))
+    canvas_len = page.evaluate("() => document.getElementById('card-canvas').toDataURL('image/png').length")
+    check('[%s] 카드 캔버스 렌더(픽셀 존재)' % backend, canvas_len > 50000, canvas_len)
+    shot(page, 'card-pending-%s' % backend)
+
+    with page.expect_download(timeout=20000) as dl:
+        page.click('#btn-download')
+    dl = dl.value
+    p1 = SHOTS / ('card-pending-%s.png' % backend)
+    dl.save_as(str(p1))
+    size = png_size(p1)
+    check('[%s] 임시 카드 PNG 다운로드' % backend, size is not None and size['w'] == 1080 and size['h'] == 1440, size)
+    check('[%s] 임시 카드 파일 크기 적정' % backend, size and size['bytes'] > 20000, size and size['bytes'])
+
+    page.click('#card-modal .icon-btn')
+    page.wait_for_selector('#card-modal.open', state='hidden')
+    check('[%s] 임시 대기 카운트 1' % backend, page.inner_text('#pending-count').strip() == '1', page.inner_text('#pending-count'))
+    check('[%s] 신청 호수 pending 표시' % backend, 'pending' in (cell(page, 1).get_attribute('class') or ''),
+          cell(page, 1).get_attribute('class'))
+
+    # ---- 3. 중복 차단 ----
+    apply_unit(page, 2, HANDLE.upper(), '두 번째 역할')
+    page.wait_for_selector('#apply-error:not([hidden])', timeout=15000)
+    check('[%s] 중복 아이디 차단' % backend, '이미 이 아이디로' in page.inner_text('#apply-error'), page.inner_text('#apply-error'))
+    page.click('#apply-modal .icon-btn')
+
+    unit_dup = page.evaluate("""async () => {
+        try { await DB.apply({dong:'A', floor:100, unit:1, handle:'@other_user', role:'중복 호수 테스트'}); return 'OK'; }
+        catch (e) { return DB.errorCode(e); }
+    }""")
+    check('[%s] 중복 호수 차단' % backend, unit_dup == 'UNIT_TAKEN', unit_dup)
+
+    bad_handle = page.evaluate("""async () => {
+        try { await DB.apply({dong:'A', floor:99, unit:5, handle:'@@', role:'잘못된 아이디'}); return 'OK'; }
+        catch (e) { return DB.errorCode(e); }
+    }""")
+    check('[%s] 잘못된 아이디 차단' % backend, bad_handle == 'INVALID_HANDLE', bad_handle)
+
+    await_layout_index(page, base, backend, '모바일 390', 'A')
+
+    # ---- 4. 관리자 ----
+    open_admin(page, base, backend)
+    page.wait_for_selector('#login-view:not([hidden])')
+    login(page, 'wrong-password')
+    page.wait_for_selector('#login-error:not([hidden])', timeout=15000)
+    check('[%s] 관리자 오답 거부' % backend, '맞지 않습니다' in page.inner_text('#login-error'), page.inner_text('#login-error'))
+
+    login(page, ADMIN_PW)
+    page.wait_for_selector('#dash-view:not([hidden])', timeout=15000)
+    wait_text(page, '#st-pending', '1')
+    check('[%s] 관리자 대시보드 진입' % backend, page.is_visible('#dash-view'))
+    check('[%s] 대기 1건 표시' % backend, page.locator('#admin-list .admin-row').count() == 1,
+          page.locator('#admin-list .admin-row').count())
+    row_text = page.inner_text('#admin-list .admin-row')
+    check('[%s] 대기 행에 아이디/호수' % backend, HANDLE in row_text and 'A동 100층 1호' in row_text, row_text.replace('\n', ' | '))
+    href = page.locator('#admin-list .c-handle a').first.get_attribute('href')
+    check('[%s] 인스타 바로 열기 링크' % backend, href == 'https://instagram.com/e2e_tester', href)
+
+    page.locator('#admin-list .h-btn').first.click()
+    time.sleep(0.4)
+    try:
+        clip = page.evaluate('() => navigator.clipboard.readText()')
+    except Exception as e:
+        clip = 'clipboard-error: %s' % e
+    check('[%s] 아이디 복사' % backend, clip == HANDLE, clip)
+
+    shot(page, 'admin-pending-%s' % backend)
+
+    # ---- 5. 승인 → 정식 ----
+    page.locator('#admin-list .btn-mini.approve').first.click()
+    time.sleep(0.2)
+    wait_text(page, '#st-confirmed', '1')
+    wait_text(page, '#st-pending', '0')
+    check('[%s] 클릭 1번 승인' % backend, page.inner_text('#st-confirmed').strip() == '1')
+    page.click('[data-tab="CONFIRMED"]')
+    page.wait_for_selector('#admin-list .admin-row')
+    confirmed_text = page.inner_text('#admin-list .admin-row')
+    check('[%s] 입주번호 자동 발급' % backend, '10K-0001' in confirmed_text, confirmed_text.replace('\n', ' | '))
+
+    # CSV
+    with page.expect_download(timeout=20000) as csv_dl:
+        page.click('#btn-csv')
+    csv_path = SHOTS / ('admin-%s.csv' % backend)
+    csv_dl.value.save_as(str(csv_path))
+    csv_text = csv_path.read_text(encoding='utf-8-sig')
+    check('[%s] CSV 내보내기' % backend, '인스타그램' in csv_text and HANDLE in csv_text, csv_text.splitlines()[0] if csv_text else '')
+
+    # ---- 6. 공개 사이트 반영 + 조회 ----
+    open_index(page, base, backend)
+    wait_text(page, '#confirmed-count', '1')
+    check('[%s] 공개 사이트 정식 1세대 반영' % backend, page.inner_text('#confirmed-count').strip() == '1')
+    check('[%s] 명단에 입주자 표시' % backend, HANDLE in page.inner_text('#feed-list'), page.inner_text('#feed-list')[:120].replace('\n', ' | '))
+    check('[%s] 호수 정식 점등' % backend, 'royal-occ' in (cell(page, 1).get_attribute('class') or ''),
+          cell(page, 1).get_attribute('class'))
+
+    page.click('#btn-lookup-open')
+    page.wait_for_selector('#lookup-modal.open')
+    page.fill('#lookup-handle', HANDLE.upper())
+    page.click('#lookup-form button[type="submit"]')
+    page.wait_for_selector('#card-modal.open', timeout=15000)
+    check('[%s] 아이디 대소문자 무관 조회' % backend, page.inner_text('#card-title').strip() == '정식 입주권',
+          page.inner_text('#card-title'))
+    check('[%s] 정식 카드에 입주번호' % backend, '10K-0001' in page.inner_text('#card-note'), page.inner_text('#card-note'))
+
+    with page.expect_download(timeout=20000) as dl2:
+        page.click('#btn-download')
+    p2 = SHOTS / ('card-confirmed-%s.png' % backend)
+    dl2.value.save_as(str(p2))
+    s2 = png_size(p2)
+    check('[%s] 정식 카드 PNG 재발급' % backend, s2 is not None and s2['w'] == 1080, s2)
+    shot(page, 'card-confirmed-%s' % backend)
+    page.click('#card-modal .icon-btn')
+
+    # ---- 7. 회수 ----
+    open_admin(page, base, backend)
+    page.wait_for_selector('#dash-view:not([hidden])')
+    page.click('[data-tab="CONFIRMED"]')
+    page.wait_for_selector('#admin-list .admin-row')
+    page.select_option('#revoke-mode', 'revoke')
+    page.locator('#admin-list .btn-mini.danger').first.click()
+    time.sleep(0.3)
+    wait_text(page, '#st-confirmed', '0')
+    wait_text(page, '#st-revoked', '1')
+    check('[%s] 회수(REVOKED) 처리' % backend, page.inner_text('#st-revoked').strip() == '1')
+
+    open_index(page, base, backend)
+    wait_text(page, '#confirmed-count', '0')
+    cls = cell(page, 1).get_attribute('class') or ''
+    check('[%s] 회수 후 빈 호수 표시' % backend, 'royal-empty' in cls and 'occupied' not in cls, cls)
+    page.click('#btn-lookup-open')
+    page.wait_for_selector('#lookup-modal.open')
+    page.fill('#lookup-handle', HANDLE)
+    page.click('#lookup-form button[type="submit"]')
+    page.wait_for_selector('#card-modal.open', timeout=15000)
+    check('[%s] 회수 카드 표시' % backend, page.inner_text('#card-title').strip() == '회수된 입주권', page.inner_text('#card-title'))
+    page.click('#card-modal .icon-btn')
+
+    # ---- 8. 재신청 → 빈 호수로 복원(clear) ----
+    apply_unit(page, 1, HANDLE2, '재입주 테스트')
+    page.wait_for_selector('#card-modal.open', timeout=15000)
+    page.click('#card-modal .icon-btn')
+
+    open_admin(page, base, backend)
+    page.wait_for_selector('#dash-view:not([hidden])')
+    wait_text(page, '#st-pending', '1')
+    page.click('[data-tab="ALL"]')
+    page.fill('#admin-search', 'e2e_second')
+    time.sleep(0.4)
+    check('[%s] 재신청 검색' % backend, page.locator('#admin-list .admin-row').count() == 1,
+          page.locator('#admin-list .admin-row').count())
+    page.locator('#admin-list .admin-row input[type="checkbox"]').first.check()
+    page.select_option('#revoke-mode', 'clear')
+    page.click('#btn-bulk-revoke')
+    time.sleep(0.4)
+    wait_text(page, '#st-pending', '0')
+    check('[%s] 빈 호수로 복원(clear)' % backend, page.inner_text('#st-pending').strip() == '0')
+
+    open_index(page, base, backend)
+    wait_text(page, '#pending-count', '0')
+    cls = cell(page, 1).get_attribute('class') or ''
+    check('[%s] 복원 후 호수 비어 있음' % backend, 'royal-empty' in cls and 'pending' not in cls and 'occupied' not in cls, cls)
+    page.click('#btn-lookup-open')
+    page.wait_for_selector('#lookup-modal.open')
+    page.fill('#lookup-handle', HANDLE2)
+    page.click('#lookup-form button[type="submit"]')
+    page.wait_for_selector('#lookup-error:not([hidden])', timeout=15000)
+    check('[%s] 삭제된 신청 조회 불가' % backend, '없습니다' in page.inner_text('#lookup-error'), page.inner_text('#lookup-error'))
+    page.click('#lookup-modal .icon-btn')
+
+    shot(page, 'mobile-index-%s' % backend)
+    ctx.close()
+    browser.close()
+
+
+def await_layout_index(page, base, backend, label, dong):
+    data = check_layout(
+        page,
+        ['.topbar', '.hero', '.stats-card', '.mystery-bar', '.controls', '.tower-card', '.feed-card', '.notice-card', '.site-footer'],
+        '[%s] %s index' % (backend, label))
+    # 배치도 셀이 카드 밖으로 넘치지 않는지
+    inside = page.evaluate("""() => {
+        const card = document.querySelector('.tower-card').getBoundingClientRect();
+        const cells = [...document.querySelectorAll('.floor-row')].map(r => r.getBoundingClientRect());
+        return cells.every(r => r.right <= card.right + 1 && r.left >= card.left - 1);
+    }""")
+    check('[%s] %s 배치도 셀 넘침 없음' % (backend, label), inside)
+    return data
+
+
+def run_desktop(pw, base, backend):
+    print('\n=== [%s] PC 1440×900 레이아웃 ===' % backend)
+    browser = pw.chromium.launch(args=['--no-sandbox'])
+    ctx = browser.new_context(viewport={'width': 1440, 'height': 900})
+    ctx.route('https://cdn.jsdelivr.net/**', lambda route: route.abort())
+    page = ctx.new_page()
+    page.on('dialog', lambda d: d.accept())
+
+    open_index(page, base, backend)
+    check_layout(
+        page,
+        ['.topbar', '.hero', '.stats-card', '.mystery-bar', '.controls', '.tower-card', '.feed-card', '.notice-card', '.site-footer'],
+        '[%s] PC index' % backend, expect_side_by_side=('.tower-card', '.feed-card'))
+    shot(page, 'desktop-index-%s' % backend)
+
+    open_admin(page, base, backend)
+    if page.is_visible('#login-view'):
+        login(page, ADMIN_PW)
+        page.wait_for_selector('#dash-view:not([hidden])')
+    check_layout(
+        page,
+        ['.admin-head', '.admin-stats', '.admin-toolbar', '.bulk-bar', '.admin-list', '.admin-foot'],
+        '[%s] PC admin' % backend)
+    shot(page, 'desktop-admin-%s' % backend)
+    ctx.close()
+    browser.close()
+
+
+def run_admin_mobile_layout(pw, base, backend):
+    print('\n=== [%s] 관리자 모바일 390×844 레이아웃 ===' % backend)
+    browser = pw.chromium.launch(args=['--no-sandbox'])
+    ctx = browser.new_context(viewport={'width': 390, 'height': 844})
+    ctx.route('https://cdn.jsdelivr.net/**', lambda route: route.abort())
+    page = ctx.new_page()
+    open_admin(page, base, backend)
+    login(page, ADMIN_PW)
+    page.wait_for_selector('#dash-view:not([hidden])')
+    check_layout(
+        page,
+        ['.admin-head', '.admin-stats', '.admin-toolbar', '.bulk-bar', '.admin-list', '.admin-foot'],
+        '[%s] 모바일 admin' % backend)
+    shot(page, 'mobile-admin-%s' % backend)
+    ctx.close()
+    browser.close()
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--backend', default='all', choices=['all', 'mock', 'local'])
+    ap.add_argument('--port', type=int, default=8137)
+    args = ap.parse_args()
+
+    backends = ['mock', 'local'] if args.backend == 'all' else [args.backend]
+    tmpdir = tempfile.mkdtemp(prefix='lastapt-e2e-')
+
+    with local_server(args.port, os.path.join(tmpdir, 'data.json')) as base:
+        print('서버:', base)
+        with sync_playwright() as pw:
+            for backend in backends:
+                run_flow(pw, base, backend)
+                run_desktop(pw, base, backend)
+                run_admin_mobile_layout(pw, base, backend)
+
+    total = len(RESULTS)
+    failed = [r for r in RESULTS if not r[1]]
+    print('\n' + '=' * 60)
+    print('결과: %d/%d 통과, 실패 %d' % (total - len(failed), total, len(failed)))
+    for name, ok, detail in failed:
+        print('  FAIL ·', name, '·', detail)
+    print('스크린샷/파일:', SHOTS)
+    return 0 if not failed else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

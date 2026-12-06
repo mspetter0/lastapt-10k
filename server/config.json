@@ -1,0 +1,5 @@
+{
+  "_comment": "로컬 서버 전용 설정입니다. GitHub Pages 공개 사이트에는 영향이 없습니다. 배포 전 adminKey를 바꾸세요.",
+  "adminKey": "lastapt1010",
+  "port": 8081
+}

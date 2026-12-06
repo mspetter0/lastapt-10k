@@ -1,0 +1,321 @@
+#!/usr/bin/env python3
+"""
+최후의 아파트 1만 · 로컬 서버 (표준 라이브러리만 사용)
+
+  python3 server/local_server.py            # http://localhost:8081
+  python3 server/local_server.py --port 9000
+
+- 정적 파일: 이 저장소 루트(index.html, admin.html, assets/...)
+- API: POST /api  {"action": "...", ...}
+- 저장: server/data.json  (JSON 파일 1개, 원자적 쓰기)
+- 관리자 비밀번호: server/config.json 의 adminKey (또는 환경변수 LASTAPT_ADMIN_KEY)
+"""
+import json
+import os
+import re
+import secrets
+import sys
+import threading
+import uuid
+from datetime import datetime, timezone
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SERVER_DIR = os.path.join(ROOT, 'server')
+DATA_PATH = os.environ.get('LASTAPT_DATA', os.path.join(SERVER_DIR, 'data.json'))
+CONFIG_PATH = os.environ.get('LASTAPT_CONFIG', os.path.join(SERVER_DIR, 'config.json'))
+
+DONGS = list('ABCDEFGHIJ')
+FLOORS = 100
+UNITS_PER_FLOOR = 10
+HANDLE_RE = re.compile(r'^@[a-z0-9._]{2,30}$')
+
+MESSAGES = {
+    'UNIT_TAKEN': '이미 신청·입주된 호수입니다. 다른 창문을 골라 주세요.',
+    'HANDLE_TAKEN': '이미 이 아이디로 신청된 세대가 있습니다. 「내 입주권」에서 확인해 주세요.',
+    'INVALID_HANDLE': '인스타그램 아이디를 확인해 주세요. @ 포함 영문·숫자·._ 2~30자입니다.',
+    'INVALID_ROLE': '아파트 역할을 2~60자로 적어 주세요.',
+    'INVALID_UNIT': '존재하지 않는 호수입니다.',
+    'NOT_FOUND': '해당 아이디로 신청된 입주권이 없습니다.',
+    'ADMIN_DENIED': '관리자 비밀번호가 맞지 않습니다.',
+    'NETWORK': '저장소에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.',
+}
+
+_lock = threading.Lock()
+
+
+class ApiError(Exception):
+    def __init__(self, code, message=None):
+        super().__init__(message or MESSAGES.get(code, code))
+        self.code = code
+        self.message = message or MESSAGES.get(code, code)
+
+
+def now_iso():
+    return datetime.now(timezone.utc).isoformat(timespec='seconds').replace('+00:00', 'Z')
+
+
+def load_config():
+    cfg = {'adminKey': 'lastapt1010', 'port': 8081}
+    try:
+        with open(CONFIG_PATH, 'r', encoding='utf-8') as f:
+            cfg.update(json.load(f))
+    except FileNotFoundError:
+        pass
+    env_key = os.environ.get('LASTAPT_ADMIN_KEY')
+    if env_key:
+        cfg['adminKey'] = env_key
+    return cfg
+
+
+def load_db():
+    try:
+        with open(DATA_PATH, 'r', encoding='utf-8') as f:
+            db = json.load(f)
+        db.setdefault('units', [])
+        db.setdefault('seq', 0)
+        return db
+    except (FileNotFoundError, json.JSONDecodeError):
+        return {'seq': 0, 'units': []}
+
+
+def save_db(db):
+    os.makedirs(os.path.dirname(DATA_PATH), exist_ok=True)
+    tmp = DATA_PATH + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(db, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, DATA_PATH)
+
+
+def normalize_handle(raw):
+    h = re.sub(r'\s+', '', str(raw or '').strip().lower())
+    if not h:
+        return ''
+    if not h.startswith('@'):
+        h = '@' + h
+    return h
+
+
+def normalize_role(raw):
+    return re.sub(r'\s+', ' ', str(raw or '')).strip()
+
+
+def grade_of(floor):
+    if floor >= 90:
+        return 'ROYAL'
+    if floor >= 50:
+        return 'MIDDLE'
+    return 'BASE'
+
+
+def validate_application(payload):
+    try:
+        dong = str(payload.get('dong', '')).strip().upper()
+        floor = int(payload.get('floor'))
+        unit = int(payload.get('unit'))
+    except (TypeError, ValueError):
+        raise ApiError('INVALID_UNIT')
+    if dong not in DONGS or not (1 <= floor <= FLOORS) or not (1 <= unit <= UNITS_PER_FLOOR):
+        raise ApiError('INVALID_UNIT')
+    handle = normalize_handle(payload.get('handle'))
+    if not HANDLE_RE.match(handle):
+        raise ApiError('INVALID_HANDLE')
+    role = normalize_role(payload.get('role'))
+    if not (2 <= len(role) <= 60):
+        raise ApiError('INVALID_ROLE')
+    return {
+        'dong': dong, 'floor': floor, 'unit': unit,
+        'unit_code': '%s-%d-%d' % (dong, floor, unit),
+        'grade': grade_of(floor),
+        'handle': handle, 'role': role,
+    }
+
+
+def require_admin(payload, headers):
+    key = headers.get('x-admin-key') or payload.get('key') or payload.get('password') or ''
+    if not secrets.compare_digest(str(key), str(load_config().get('adminKey', ''))):
+        raise ApiError('ADMIN_DENIED')
+
+
+def active(units):
+    return [u for u in units if u.get('status') != 'REVOKED']
+
+
+def handle_action(action, payload, headers):
+    cfg = load_config()
+
+    if action == 'list':
+        with _lock:
+            db = load_db()
+        return [u for u in db['units'] if u.get('status') != 'REVOKED']
+
+    if action == 'apply':
+        v = validate_application(payload)
+        with _lock:
+            db = load_db()
+            act = active(db['units'])
+            if any(u['unit_code'] == v['unit_code'] for u in act):
+                raise ApiError('UNIT_TAKEN')
+            if any(u['handle'] == v['handle'] for u in act):
+                raise ApiError('HANDLE_TAKEN')
+            rec = {
+                'id': 'ap_' + uuid.uuid4().hex[:12],
+                'status': 'PENDING',
+                'resident_no': None,
+                'created_at': now_iso(),
+                'confirmed_at': None,
+                'revoked_at': None,
+            }
+            rec.update(v)
+            db['units'].append(rec)
+            save_db(db)
+        return rec
+
+    if action == 'lookup':
+        h = normalize_handle(payload.get('handle'))
+        if not HANDLE_RE.match(h):
+            raise ApiError('INVALID_HANDLE')
+        with _lock:
+            db = load_db()
+        act = [u for u in db['units'] if u['handle'] == h and u.get('status') != 'REVOKED']
+        if act:
+            return sorted(act, key=lambda u: u['created_at'])[-1]
+        revoked = [u for u in db['units'] if u['handle'] == h]
+        if revoked:
+            return sorted(revoked, key=lambda u: u['created_at'])[-1]
+        raise ApiError('NOT_FOUND')
+
+    if action == 'admin.login':
+        require_admin(payload, headers)
+        return {'ok': True, 'backend': 'local'}
+
+    if action in ('admin.list', 'admin.pending', 'admin.approved', 'admin.stats'):
+        require_admin(payload, headers)
+        with _lock:
+            db = load_db()
+        units = db['units']
+        if action == 'admin.stats':
+            return {
+                'total': len(units),
+                'confirmed': sum(1 for u in units if u['status'] == 'CONFIRMED'),
+                'pending': sum(1 for u in units if u['status'] == 'PENDING'),
+                'revoked': sum(1 for u in units if u['status'] == 'REVOKED'),
+            }
+        status = payload.get('status') or ('PENDING' if action == 'admin.pending' else 'ALL')
+        rows = units if status == 'ALL' else [u for u in units if u['status'] == status]
+        return sorted(rows, key=lambda u: u['created_at'], reverse=True)
+
+    if action == 'admin.approve':
+        require_admin(payload, headers)
+        ids = payload.get('ids') or []
+        out = []
+        with _lock:
+            db = load_db()
+            for u in db['units']:
+                if u['id'] in ids and u['status'] == 'PENDING':
+                    u['status'] = 'CONFIRMED'
+                    u['confirmed_at'] = now_iso()
+                    db['seq'] = int(db.get('seq', 0)) + 1
+                    u['resident_no'] = '10K-%04d' % db['seq']
+                    out.append(dict(u))
+            save_db(db)
+        return out
+
+    if action == 'admin.revoke':
+        require_admin(payload, headers)
+        ids = payload.get('ids') or []
+        mode = payload.get('mode') or 'revoke'
+        with _lock:
+            db = load_db()
+            if mode == 'clear':
+                db['units'] = [u for u in db['units'] if u['id'] not in ids]
+            else:
+                for u in db['units']:
+                    if u['id'] in ids and u['status'] != 'REVOKED':
+                        u['status'] = 'REVOKED'
+                        u['revoked_at'] = now_iso()
+            save_db(db)
+        return {'ok': True, 'mode': mode, 'count': len(ids)}
+
+    raise ApiError('UNKNOWN', '알 수 없는 action 입니다: %s' % action)
+
+
+class Handler(SimpleHTTPRequestHandler):
+    server_version = 'LastAptLocal/1.0'
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, directory=ROOT, **kwargs)
+
+    # ---- 공통 ----
+    def _cors(self):
+        self.send_header('Access-Control-Allow-Origin', '*')
+        self.send_header('Access-Control-Allow-Headers', 'Content-Type, x-admin-key')
+        self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
+
+    def end_headers(self):
+        self.send_header('Cache-Control', 'no-store')
+        super().end_headers()
+
+    def _json(self, status, payload):
+        body = json.dumps(payload, ensure_ascii=False).encode('utf-8')
+        self.send_response(status)
+        self.send_header('Content-Type', 'application/json; charset=utf-8')
+        self.send_header('Content-Length', str(len(body)))
+        self._cors()
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self._cors()
+        self.end_headers()
+
+    def do_GET(self):
+        if self.path.split('?')[0] in ('/api', '/api/health'):
+            self._json(200, {'ok': True, 'data': {'backend': 'local', 'units': len(load_db()['units'])}})
+            return
+        return super().do_GET()
+
+    def do_POST(self):
+        if self.path.split('?')[0] != '/api':
+            self._json(404, {'ok': False, 'error': {'code': 'NOT_FOUND', 'message': 'not found'}})
+            return
+        try:
+            length = int(self.headers.get('Content-Length') or 0)
+            raw = self.rfile.read(length) if length else b'{}'
+            payload = json.loads(raw.decode('utf-8') or '{}')
+        except (ValueError, UnicodeDecodeError):
+            self._json(400, {'ok': False, 'error': {'code': 'NETWORK', 'message': 'invalid json'}})
+            return
+        action = payload.get('action', '')
+        try:
+            data = handle_action(action, payload, self.headers)
+            self._json(200, {'ok': True, 'data': data})
+        except ApiError as e:
+            self._json(400, {'ok': False, 'error': {'code': e.code, 'message': e.message}})
+        except Exception as e:  # noqa: BLE001 - 로컬 개발 서버
+            self._json(500, {'ok': False, 'error': {'code': 'UNKNOWN', 'message': str(e)}})
+
+    def log_message(self, fmt, *args):
+        sys.stderr.write('[local] %s - %s\n' % (self.address_string(), fmt % args))
+
+
+def main():
+    cfg = load_config()
+    port = int(os.environ.get('PORT') or cfg.get('port') or 8081)
+    if '--port' in sys.argv:
+        port = int(sys.argv[sys.argv.index('--port') + 1])
+    os.makedirs(SERVER_DIR, exist_ok=True)
+    httpd = ThreadingHTTPServer(('0.0.0.0', port), Handler)
+    print('최후의 아파트 1만 · 로컬 서버')
+    print('  http://localhost:%d/' % port)
+    print('  관리자: http://localhost:%d/admin.html' % port)
+    print('  데이터: %s' % DATA_PATH)
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        print('\n종료합니다.')
+
+
+if __name__ == '__main__':
+    main()

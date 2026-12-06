@@ -1,0 +1,452 @@
+/* ============================================================
+   최후의 아파트 1만 · 관리자 콘솔 로직
+   ============================================================ */
+(function () {
+  'use strict';
+
+  var TOTAL = DB.TOTAL_UNITS;
+  var STORE_KEY = 'lastapt10k.admin-key';
+
+  var state = {
+    rows: [],
+    tab: 'PENDING',
+    q: '',
+    selected: new Set(),
+    loading: false
+  };
+
+  var $ = function (id) { return document.getElementById(id); };
+
+  function toast(msg, isError) {
+    var el = $('toast');
+    el.textContent = msg;
+    el.classList.toggle('err', !!isError);
+    el.hidden = false;
+    clearTimeout(toast._t);
+    toast._t = setTimeout(function () { el.hidden = true; }, 3400);
+  }
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (m) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m];
+    });
+  }
+  function fmt(iso) {
+    if (!iso) return '—';
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return '—';
+    var p = function (n) { return String(n).padStart(2, '0'); };
+    return p(d.getMonth() + 1) + '.' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+  var STATUS_LABEL = { PENDING: '임시', CONFIRMED: '정식', REVOKED: '회수' };
+
+  /* ---------------- 인증 ---------------- */
+  function showDashboard() {
+    $('login-view').hidden = true;
+    $('dash-view').hidden = false;
+    $('btn-logout').hidden = false;
+    document.body.dataset.ready = '1';
+    loadAll();
+  }
+  function showLogin(message) {
+    $('login-view').hidden = false;
+    $('dash-view').hidden = true;
+    $('btn-logout').hidden = true;
+    document.body.dataset.ready = '1';
+    if (message) {
+      var el = $('login-error');
+      el.textContent = message;
+      el.hidden = false;
+    }
+  }
+
+  $('login-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var pw = $('admin-pw').value;
+    var errEl = $('login-error');
+    errEl.hidden = true;
+    if (!pw) { errEl.textContent = '비밀번호를 입력해 주세요.'; errEl.hidden = false; return; }
+    var btn = $('btn-login');
+    btn.disabled = true;
+    btn.textContent = '확인 중…';
+    DB.adminLogin(pw).then(function () {
+      try { sessionStorage.setItem(STORE_KEY, pw); } catch (e) { }
+      $('admin-pw').value = '';
+      showDashboard();
+      toast('관리자 인증 완료.');
+    }).catch(function (err) {
+      errEl.textContent = DB.errorMessage(err);
+      errEl.hidden = false;
+    }).then(function () {
+      btn.disabled = false;
+      btn.textContent = '잠금 해제';
+    });
+  });
+
+  $('btn-logout').addEventListener('click', function () {
+    try { sessionStorage.removeItem(STORE_KEY); } catch (e) { }
+    DB.setAdminKey('');
+    location.reload();
+  });
+
+  /* ---------------- 데이터 ---------------- */
+  function loadAll() {
+    state.loading = true;
+    DB.adminList('ALL').then(function (rows) {
+      state.rows = (rows || []).slice();
+      // 선택된 항목 중 사라진 것 정리
+      var ids = {};
+      state.rows.forEach(function (r) { ids[r.id] = true; });
+      Array.from(state.selected).forEach(function (id) { if (!ids[id]) state.selected.delete(id); });
+      renderAll();
+    }).catch(function (err) {
+      if (DB.errorCode(err) === 'ADMIN_DENIED') {
+        try { sessionStorage.removeItem(STORE_KEY); } catch (e) { }
+        showLogin('관리자 세션이 만료되었습니다. 다시 인증해 주세요.');
+      } else {
+        toast(DB.errorMessage(err), true);
+      }
+    }).then(function () { state.loading = false; });
+  }
+
+  function countBy(status) {
+    return state.rows.filter(function (r) { return r.status === status; }).length;
+  }
+
+  function renderAll() {
+    var confirmed = countBy('CONFIRMED');
+    var pending = countBy('PENDING');
+    var revoked = countBy('REVOKED');
+    $('st-confirmed').textContent = confirmed.toLocaleString();
+    $('st-pending').textContent = pending.toLocaleString();
+    $('st-remain').textContent = Math.max(0, TOTAL - confirmed).toLocaleString();
+    $('st-revoked').textContent = revoked.toLocaleString();
+    $('tab-pending').textContent = pending.toLocaleString();
+    $('tab-confirmed').textContent = confirmed.toLocaleString();
+    $('tab-revoked').textContent = revoked.toLocaleString();
+    $('tab-all').textContent = state.rows.length.toLocaleString();
+    Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (b) {
+      b.classList.toggle('active', b.getAttribute('data-tab') === state.tab);
+    });
+    renderList();
+  }
+
+  function sortRows(rows) {
+    var copy = rows.slice();
+    if (state.tab === 'PENDING') {
+      copy.sort(function (a, b) { return String(a.created_at).localeCompare(String(b.created_at)); });
+    } else {
+      copy.sort(function (a, b) {
+        return String(b.confirmed_at || b.created_at).localeCompare(String(a.confirmed_at || a.created_at));
+      });
+    }
+    return copy;
+  }
+
+  function visibleRows() {
+    var q = state.q.trim().toLowerCase();
+    var rows = state.rows.filter(function (r) {
+      if (state.tab !== 'ALL' && r.status !== state.tab) return false;
+      if (!q) return true;
+      var hay = [
+        r.handle, r.role, r.unit_code,
+        r.dong + '동', r.floor + '층', r.unit + '호',
+        r.dong + '-' + r.floor + '-' + r.unit,
+        r.resident_no || ''
+      ].join(' ').toLowerCase();
+      return hay.indexOf(q) !== -1;
+    });
+    return sortRows(rows);
+  }
+
+  function renderList() {
+    var rows = visibleRows();
+    var list = $('admin-list');
+    list.innerHTML = '';
+
+    if (!rows.length) {
+      list.innerHTML = '<div class="admin-empty">' +
+        (state.tab === 'PENDING' ? '대기 중인 임시 입주권이 없습니다. 새 신청이 들어오면 여기에 표시됩니다.' : '조건에 맞는 세대가 없습니다.') +
+        '</div>';
+    } else {
+      var frag = document.createDocumentFragment();
+      rows.forEach(function (r) { frag.appendChild(rowEl(r)); });
+      list.appendChild(frag);
+    }
+    $('list-count').textContent = rows.length.toLocaleString();
+    updateBulkBar();
+  }
+
+  function rowEl(r) {
+    var el = document.createElement('div');
+    el.className = 'admin-row ' + r.status.toLowerCase();
+    el.dataset.id = r.id;
+
+    var check = document.createElement('span');
+    check.className = 'c-check';
+    var cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = state.selected.has(r.id);
+    cb.setAttribute('aria-label', '선택');
+    cb.addEventListener('change', function () {
+      if (cb.checked) state.selected.add(r.id); else state.selected.delete(r.id);
+      updateBulkBar();
+    });
+    check.appendChild(cb);
+
+    var unit = document.createElement('span');
+    unit.className = 'c-unit';
+    unit.textContent = r.dong + '동 ' + r.floor + '층 ' + r.unit + '호';
+    if (r.status === 'CONFIRMED' && r.resident_no) {
+      var no = document.createElement('span');
+      no.className = 'resident-no';
+      no.textContent = r.resident_no;
+      unit.appendChild(no);
+    }
+
+    var grade = document.createElement('span');
+    grade.className = 'c-grade';
+    var chip = document.createElement('span');
+    var g = (r.grade || DB.gradeOf(r.floor));
+    chip.className = 'grade-chip' + (g === 'MIDDLE' ? ' middle' : (g === 'BASE' ? ' base' : ''));
+    chip.textContent = DB.GRADE_LABEL[g] || g;
+    grade.appendChild(chip);
+
+    var handle = document.createElement('span');
+    handle.className = 'c-handle';
+    var line = document.createElement('span');
+    line.className = 'handle-line';
+    var name = document.createElement('span');
+    name.className = 'handle-name';
+    name.textContent = r.handle;
+    var copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'h-btn';
+    copyBtn.title = '아이디 복사';
+    copyBtn.setAttribute('aria-label', r.handle + ' 복사');
+    copyBtn.textContent = '⧉';
+    copyBtn.addEventListener('click', function () { copyText(r.handle); });
+    var link = document.createElement('a');
+    link.className = 'h-btn';
+    link.href = 'https://instagram.com/' + String(r.handle || '').replace(/^@/, '');
+    link.target = '_blank';
+    link.rel = 'noopener';
+    link.title = '인스타그램에서 열기';
+    link.setAttribute('aria-label', r.handle + ' 인스타그램에서 열기');
+    link.textContent = '↗';
+    line.appendChild(name);
+    line.appendChild(copyBtn);
+    line.appendChild(link);
+    handle.appendChild(line);
+
+    var role = document.createElement('span');
+    role.className = 'c-role';
+    role.textContent = r.role || '—';
+    role.title = r.role || '';
+
+    var date = document.createElement('span');
+    date.className = 'c-date';
+    date.textContent = fmt(r.status === 'CONFIRMED' ? (r.confirmed_at || r.created_at) : r.created_at);
+
+    var status = document.createElement('span');
+    status.className = 'c-status';
+    var sc = document.createElement('span');
+    sc.className = 'status-chip ' + r.status;
+    sc.textContent = STATUS_LABEL[r.status] || r.status;
+    status.appendChild(sc);
+
+    var actions = document.createElement('span');
+    actions.className = 'c-actions';
+    if (r.status === 'PENDING') {
+      actions.appendChild(actionBtn('승인', 'approve', function () { approveRows([r.id]); }));
+      actions.appendChild(actionBtn('회수', 'danger', function () { revokeRows([r.id]); }));
+    } else if (r.status === 'CONFIRMED') {
+      actions.appendChild(actionBtn('회수', 'danger', function () { revokeRows([r.id]); }));
+    } else {
+      actions.appendChild(actionBtn('삭제', 'danger', function () { deleteRows([r.id]); }));
+    }
+
+    [check, unit, grade, handle, role, date, status, actions].forEach(function (node) { el.appendChild(node); });
+    return el;
+  }
+
+  function actionBtn(label, kind, fn) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'btn-mini ' + (kind || '');
+    b.textContent = label;
+    b.addEventListener('click', fn);
+    return b;
+  }
+
+  /* ---------------- 선택/일괄 ---------------- */
+  function updateBulkBar() {
+    var rows = visibleRows();
+    var visibleSelected = rows.filter(function (r) { return state.selected.has(r.id); });
+    $('bulk-count').textContent = '선택 ' + state.selected.size;
+    $('check-all').checked = rows.length > 0 && visibleSelected.length === rows.length;
+    $('btn-bulk-approve').disabled = !Array.from(state.selected).some(function (id) {
+      var r = state.rows.find(function (x) { return x.id === id; });
+      return r && r.status === 'PENDING';
+    });
+    $('btn-bulk-revoke').disabled = state.selected.size === 0;
+  }
+
+  $('check-all').addEventListener('change', function (e) {
+    var rows = visibleRows();
+    if (e.target.checked) rows.forEach(function (r) { state.selected.add(r.id); });
+    else rows.forEach(function (r) { state.selected.delete(r.id); });
+    renderList();
+  });
+
+  $('btn-bulk-approve').addEventListener('click', function () {
+    var ids = Array.from(state.selected).filter(function (id) {
+      var r = state.rows.find(function (x) { return x.id === id; });
+      return r && r.status === 'PENDING';
+    });
+    if (!ids.length) { toast('승인할 임시 신청을 선택해 주세요.', true); return; }
+    approveRows(ids);
+  });
+
+  $('btn-bulk-revoke').addEventListener('click', function () {
+    var ids = Array.from(state.selected);
+    if (!ids.length) return;
+    revokeRows(ids);
+  });
+
+  function approveRows(ids) {
+    var msg = ids.length + '건을 정식 입주권으로 승인할까요?\n인스타그램 팔로우 확인을 마친 신청만 승인해 주세요.';
+    if (!window.confirm(msg)) return;
+    DB.adminApprove(ids).then(function (out) {
+      var list = out || [];
+      state.selected.clear();
+      toast(list.length + '건 승인 완료' + (list.length ? ' · ' + list.map(function (r) { return r.resident_no; }).join(', ') : ''));
+      loadAll();
+    }).catch(function (err) { toast(DB.errorMessage(err), true); });
+  }
+
+  function revokeRows(ids) {
+    var mode = $('revoke-mode').value;
+    var label = mode === 'clear' ? '빈 호수로 복원(기록 삭제)' : '입주권 회수(기록 유지)';
+    var msg = ids.length + '건을 ' + label + ' 처리할까요?\n' + (mode === 'clear' ? '기록이 삭제되며 되돌릴 수 없습니다.' : '정식 카드는 무효가 됩니다.');
+    if (!window.confirm(msg)) return;
+    DB.adminRevoke(ids, mode).then(function () {
+      state.selected.clear();
+      toast(ids.length + '건 ' + (mode === 'clear' ? '빈 호수로 복원했습니다.' : '회수 처리했습니다.'));
+      loadAll();
+    }).catch(function (err) { toast(DB.errorMessage(err), true); });
+  }
+
+  function deleteRows(ids) {
+    if (!window.confirm('회수 기록 ' + ids.length + '건을 완전히 삭제할까요?')) return;
+    DB.adminRevoke(ids, 'clear').then(function () {
+      state.selected.clear();
+      toast('기록을 삭제했습니다.');
+      loadAll();
+    }).catch(function (err) { toast(DB.errorMessage(err), true); });
+  }
+
+  /* ---------------- 검색 / 탭 ---------------- */
+  Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (b) {
+    b.addEventListener('click', function () {
+      state.tab = b.getAttribute('data-tab');
+      state.selected.clear();
+      renderAll();
+    });
+  });
+
+  var searchTimer = null;
+  $('admin-search').addEventListener('input', function (e) {
+    clearTimeout(searchTimer);
+    var v = e.target.value;
+    searchTimer = setTimeout(function () {
+      state.q = v;
+      renderList();
+    }, 120);
+  });
+
+  $('btn-refresh').addEventListener('click', function () { loadAll(); toast('새로고침했습니다.'); });
+
+  /* ---------------- 복사 ---------------- */
+  function copyText(text) {
+    var done = function () { toast(text + ' 복사했습니다.'); };
+    var fail = function () { toast('복사에 실패했습니다. 길게 눌러 직접 복사해 주세요.', true); };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, function () { legacyCopy(text) ? done() : fail(); });
+    } else {
+      legacyCopy(text) ? done() : fail();
+    }
+  }
+  function legacyCopy(text) {
+    try {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = document.execCommand('copy');
+      ta.remove();
+      return ok;
+    } catch (e) { return false; }
+  }
+
+  /* ---------------- CSV ---------------- */
+  $('btn-csv').addEventListener('click', function () {
+    var rows = visibleRows();
+    if (!rows.length) { toast('내보낼 목록이 없습니다.', true); return; }
+    var header = ['상태', '동', '층', '호', '등급', '인스타그램', '역할', '입주번호', '신청일', '확정일', '회수일'];
+    var lines = [header.map(csvCell).join(',')];
+    rows.forEach(function (r) {
+      lines.push([
+        STATUS_LABEL[r.status] || r.status,
+        r.dong, r.floor, r.unit,
+        DB.GRADE_LABEL[r.grade] || r.grade,
+        r.handle, r.role || '',
+        r.resident_no || '',
+        r.created_at || '', r.confirmed_at || '', r.revoked_at || ''
+      ].map(csvCell).join(','));
+    });
+    var blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    var d = new Date();
+    var stamp = d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0');
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = 'lastapt10k_' + (STATUS_LABEL[state.tab] || '전체') + '_' + stamp + '.csv';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+    toast(rows.length + '건 CSV를 내보냈습니다.');
+  });
+
+  function csvCell(v) {
+    var s = String(v == null ? '' : v);
+    return '"' + s.replace(/"/g, '""') + '"';
+  }
+
+  /* ---------------- 시작 ---------------- */
+  function boot() {
+    $('backend-label').textContent = DB.backend;
+    var hints = {
+      mock: '데모 모드 · 이 브라우저에만 저장',
+      local: '로컬 서버(/api)',
+      supabase: 'Supabase REST',
+      gas: 'Google Apps Script'
+    };
+    $('backend-hint').textContent = hints[DB.backend] || '';
+
+    var saved = '';
+    try { saved = sessionStorage.getItem(STORE_KEY) || ''; } catch (e) { }
+    if (!saved) { showLogin(); return; }
+
+    DB.setAdminKey(saved);
+    DB.adminList('PENDING').then(function () {
+      showDashboard();
+    }).catch(function (err) {
+      showLogin(DB.errorCode(err) === 'ADMIN_DENIED' ? '관리자 세션이 만료되었습니다. 다시 인증해 주세요.' : DB.errorMessage(err));
+    });
+  }
+
+  boot();
+})();

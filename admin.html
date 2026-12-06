@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<title>관리자 · 최후의 아파트 1만</title>
+<meta name="robots" content="noindex, nofollow" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b0f19'/%3E%3Crect x='14' y='14' width='12' height='12' fill='%23fbbf24'/%3E%3Crect x='38' y='14' width='12' height='12' fill='%2338bdf8'/%3E%3Crect x='14' y='38' width='12' height='12' fill='%23fbbf24'/%3E%3Crect x='38' y='38' width='12' height='12' fill='%23ef4444'/%3E%3C/svg%3E" />
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
+<link rel="stylesheet" href="assets/css/app.css" />
+<link rel="stylesheet" href="assets/css/admin.css" />
+</head>
+<body>
+<div class="page-glow" aria-hidden="true"></div>
+
+<header class="topbar">
+  <a class="brand" href="./" aria-label="최후의 아파트 1만 홈">
+    <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+    <span class="brand-text">
+      <strong>최후의 아파트 1만</strong>
+      <small>ADMIN CONSOLE</small>
+    </span>
+  </a>
+  <nav class="top-actions">
+    <a class="ghost-btn" href="./">🏢 사이트로</a>
+    <button class="ghost-btn" id="btn-logout" type="button" hidden>로그아웃</button>
+  </nav>
+</header>
+
+<main class="wrap admin-wrap">
+
+  <!-- 로그인 -->
+  <section class="login-card" id="login-view">
+    <span class="login-badge">🛠 관리자 전용</span>
+    <h1>관리자 인증</h1>
+    <p class="login-sub">임시 입주권 승인·정식 입주자 관리·회수·CSV 내보내기.<br />비밀번호를 입력하면 잠금이 풀립니다.</p>
+    <form id="login-form" novalidate>
+      <div class="field">
+        <label for="admin-pw">관리자 비밀번호</label>
+        <input id="admin-pw" type="password" autocomplete="current-password" required placeholder="••••••••" />
+      </div>
+      <p class="form-error" id="login-error" role="alert" hidden></p>
+      <button class="btn btn-save login-btn" type="submit" id="btn-login">잠금 해제</button>
+    </form>
+    <p class="login-meta">저장소 <b id="backend-label">mock</b> · <span id="backend-hint"></span></p>
+  </section>
+
+  <!-- 대시보드 -->
+  <section id="dash-view" hidden>
+    <div class="admin-head">
+      <div>
+        <h1>입주 관리 콘솔</h1>
+        <p class="admin-sub">팔로우 확인 후 <b>승인</b> 한 번이면 정식 입주권이 발급됩니다. 언팔로우한 세대는 <b>회수</b>하세요.</p>
+      </div>
+      <div class="head-actions">
+        <button class="ghost-btn" type="button" id="btn-refresh">↻ 새로고침</button>
+        <button class="ghost-btn" type="button" id="btn-csv">⬇ CSV 내보내기</button>
+      </div>
+    </div>
+
+    <div class="admin-stats" id="admin-stats">
+      <div class="a-stat"><span>정식 입주</span><b id="st-confirmed">0</b></div>
+      <div class="a-stat pending"><span>임시 대기</span><b id="st-pending">0</b></div>
+      <div class="a-stat"><span>잔여 세대</span><b id="st-remain">10,000</b></div>
+      <div class="a-stat danger"><span>회수</span><b id="st-revoked">0</b></div>
+      <div class="a-stat"><span>총 세대</span><b>10,000</b></div>
+    </div>
+
+    <div class="admin-toolbar">
+      <div class="tabs" role="tablist" aria-label="목록 구분">
+        <button class="tab active" type="button" data-tab="PENDING">⏳ 임시 대기 <b id="tab-pending">0</b></button>
+        <button class="tab" type="button" data-tab="CONFIRMED">🔑 정식 입주자 <b id="tab-confirmed">0</b></button>
+        <button class="tab" type="button" data-tab="REVOKED">🚫 회수 <b id="tab-revoked">0</b></button>
+        <button class="tab" type="button" data-tab="ALL">전체 <b id="tab-all">0</b></button>
+      </div>
+      <input class="search-box admin-search" id="admin-search" type="search" placeholder="아이디 · 동/층/호 · 역할 검색" aria-label="관리자 검색" />
+    </div>
+
+    <div class="bulk-bar" id="bulk-bar">
+      <label class="bulk-check">
+        <input type="checkbox" id="check-all" /> <span>전체 선택</span>
+      </label>
+      <span class="bulk-count" id="bulk-count">선택 0</span>
+      <div class="bulk-actions">
+        <button class="btn-mini approve" type="button" id="btn-bulk-approve" disabled>선택 승인</button>
+        <select class="mini-select" id="revoke-mode" aria-label="회수 방식">
+          <option value="revoke">입주권 회수 (기록 유지)</option>
+          <option value="clear">빈 호수로 복원 (기록 삭제)</option>
+        </select>
+        <button class="btn-mini danger" type="button" id="btn-bulk-revoke" disabled>선택 회수</button>
+      </div>
+    </div>
+
+    <div class="admin-list" id="admin-list">
+      <div class="admin-empty">목록을 불러오는 중…</div>
+    </div>
+    <p class="admin-foot">표시 인원 <b id="list-count">0</b> · 승인 시 입주번호가 자동 발급됩니다(10K-0001부터).</p>
+  </section>
+</main>
+
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+<script src="assets/js/config.js"></script>
+<script src="assets/js/db.js"></script>
+<script src="assets/js/admin.js"></script>
+</body>
+</html>
