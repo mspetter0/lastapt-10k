@@ -749,7 +749,7 @@
 
     var grade = gradeFor(floor);
     var gb = $('apply-grade');
-    gb.textContent = DB.GRADE_LINE[grade];
+    gb.textContent = DB.TIER_LINE[grade];
     gb.classList.toggle('royal', grade === 'ROYAL');
 
     $('inp-handle').value = record ? record.handle : '';

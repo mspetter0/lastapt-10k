@@ -32,7 +32,7 @@ lastapt-10k/
 │  └─ config.example.json     # 복사해서 config.json 으로 (로컬 관리자 비밀번호)
 ├─ supabase/schema.sql        # Supabase 테이블·RLS·RPC 함수
 ├─ apps-script/Code.gs        # Google Sheets 백엔드
-└─ tests/e2e.py               # Playwright E2E (백엔드당 99개 · 총 198개 체크)
+└─ tests/e2e.py               # Playwright E2E (백엔드당 114개 · 총 228개 체크)
 ```
 
 ## 2. 로컬에서 바로 실행
@@ -168,7 +168,7 @@ window.LASTAPT_CONFIG = { backend: 'gas', gas: { url: 'https://script.google.com
 ## 10. 테스트
 
 ```bash
-python3 tests/e2e.py            # mock + local 두 백엔드, 198개 체크
+python3 tests/e2e.py            # mock + local 두 백엔드, 228개 체크
 python3 tests/supabase_smoke.py # 실제 Supabase 연결 스모크 (비파괴, 19개 체크)
 python3 tests/e2e.py --backend local
 ```
