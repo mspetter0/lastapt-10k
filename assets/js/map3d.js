@@ -699,12 +699,13 @@
       view.focus = { code: code, idx: idx, floor: parseInt(parts[1], 10), dong: dong, label: label || code };
       var d = DONGS.indexOf(dong);
       if (d >= 0) {
-        var target = towerTheta(d) - Math.PI;
+        // 정면보다 살짝 비스듬하게 돌려 3D 입체감을 남긴다
+        var target = towerTheta(d) - Math.PI + 0.42;
         var diff = target - view.yaw;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
         view.yaw += diff;
-        view.pitch = clamp(view.pitch, 0.08, 0.7);
+        view.pitch = clamp(view.pitch, 0.32, 0.7);
       }
       view.auto = false;
       return API;
