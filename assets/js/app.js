@@ -21,6 +21,7 @@
   };
 
   var $ = function (id) { return document.getElementById(id); };
+  var applyErrorToken = 0; // 중복 안내 비동기 경합 방지용 토큰
 
   /* ---------------- 유틸 ---------------- */
   var toastTimer = null;
@@ -261,7 +262,10 @@
     $('inp-role').value = record ? record.role : '';
     $('inp-handle').readOnly = !!record;
     $('inp-role').readOnly = !!record;
-    $('apply-error').hidden = true;
+    applyErrorToken++;
+    var errorEl = $('apply-error');
+    errorEl.innerHTML = '';
+    errorEl.hidden = true;
 
     var submit = $('btn-apply');
     submit.textContent = record ? (record.status === 'CONFIRMED' ? '입주권 카드 보기' : '임시 입주권 카드 보기') : '임시 입주권 받기';
@@ -274,6 +278,66 @@
   function onUnitClick(floor, unitNo, record) {
     if (record) { openApply(floor, unitNo, record); return; }
     openApply(floor, unitNo, null);
+  }
+
+  /* ---------------- 중복 신청 안내 (이미 신청한 동·호수) ---------------- */
+  var STATUS_TEXT = {
+    PENDING: '임시 입주권 대기',
+    CONFIRMED: '정식 입주권',
+    REVOKED: '회수된 입주권'
+  };
+
+  function findActiveByHandle(handle) {
+    var h = DB.normalizeHandle(handle);
+    if (!h) return null;
+    var codes = Object.keys(state.units);
+    for (var i = 0; i < codes.length; i++) {
+      var u = state.units[codes[i]];
+      if (u && u.status !== 'REVOKED' && DB.normalizeHandle(u.handle) === h) return u;
+    }
+    return null;
+  }
+
+  function renderHandleTaken(rec, errorEl, token) {
+    if (token !== applyErrorToken) return;
+    var unitText = DB.unitText(rec.dong, rec.floor, rec.unit);
+    errorEl.innerHTML = '';
+
+    var line = document.createElement('span');
+    line.className = 'err-line';
+    line.innerHTML = '이미 신청한 세대가 있어요: <b>' + esc(unitText) + '</b> (' +
+      esc(STATUS_TEXT[rec.status] || '신청 완료') + ').';
+    errorEl.appendChild(line);
+
+    var hint = document.createElement('span');
+    hint.className = 'err-hint';
+    hint.textContent = '「내 입주권」에서 카드를 다시 확인할 수 있습니다.';
+    errorEl.appendChild(hint);
+
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = 'btn-show-mine';
+    btn.className = 'err-goto';
+    btn.textContent = '내 입주권 보기';
+    btn.addEventListener('click', function () {
+      closeModal('apply-modal');
+      showCard(rec);
+    });
+    errorEl.appendChild(btn);
+
+    errorEl.hidden = false;
+  }
+
+  // 이미 로드된 목록(state.units) → 없으면 DB.lookup 으로 기존 신청을 찾아 안내
+  function showHandleTaken(handle, errorEl) {
+    var token = ++applyErrorToken;
+    var rec = findActiveByHandle(handle);
+    if (rec) { renderHandleTaken(rec, errorEl, token); return; }
+    errorEl.textContent = DB.MESSAGES.HANDLE_TAKEN;
+    errorEl.hidden = false;
+    DB.lookup(handle).then(function (found) {
+      if (found && found.status !== 'REVOKED' && found.dong != null) renderHandleTaken(found, errorEl, token);
+    }).catch(function () { /* 조회 실패 시 기본 문구 유지 */ });
   }
 
   $('apply-form').addEventListener('submit', function (e) {
@@ -294,6 +358,8 @@
       role: $('inp-role').value
     };
     var errorEl = $('apply-error');
+    applyErrorToken++;
+    errorEl.textContent = '';
     errorEl.hidden = true;
 
     try {
@@ -316,8 +382,12 @@
       showCard(rec);
     }).catch(function (err) {
       var code = DB.errorCode(err);
-      errorEl.textContent = DB.errorMessage(err);
-      errorEl.hidden = false;
+      if (code === 'HANDLE_TAKEN') {
+        showHandleTaken(payload.handle, errorEl);
+      } else {
+        errorEl.textContent = DB.errorMessage(err);
+        errorEl.hidden = false;
+      }
       if (code === 'UNIT_TAKEN' || code === 'HANDLE_TAKEN') refresh({ silent: true });
     }).then(function () {
       btn.disabled = false;
@@ -408,6 +478,8 @@
     $('inp-role').value = '성문 개폐 권한 보유 · 입주 일시 불명';
     $('inp-handle').readOnly = true;
     $('inp-role').readOnly = true;
+    applyErrorToken++;
+    $('apply-error').innerHTML = '';
     $('apply-error').hidden = true;
     var submit = $('btn-apply');
     submit.textContent = '닫기';

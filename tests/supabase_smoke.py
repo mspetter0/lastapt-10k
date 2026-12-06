@@ -12,7 +12,8 @@
      - apikey 헤더 존재, Authorization: Bearer <publishable> 미전송
      - 401 응답 0건 (401 이 나면 db.js 키 처리 문제)
   3) units 테이블·lookup_unit RPC 준비 여부를 판정해 요약 출력.
-     (데이터 생성/수정은 하지 않음 — 조회와 존재하지 않는 아이디 조회만)
+     (데이터 생성/수정은 하지 않음 — 조회와 입력검증 단계에서 거부되는 호출만.
+      실행 전/후 행 수를 비교해 비파괴임을 증명한다. 운영 중 실제 신청이 있어도 통과)
 """
 import json
 import os
@@ -66,6 +67,13 @@ def http(method, url, headers, body=None):
 
 def probe(base, anon):
     print('\n[1] REST 엔드포인트 직접 확인')
+    # 비파괴 증명용 기준선 — 테스트 전 공개 노출 행 수
+    s0, b0 = http('GET', base + '/rest/v1/units?select=id', {'apikey': anon})
+    try:
+        baseline = len(json.loads(b0)) if s0 == 200 else None
+    except json.JSONDecodeError:
+        baseline = None
+    print('   기준선 행 수      →', s0, 'rows=%s' % baseline)
     sel = '/rest/v1/units?select=unit_code,status&limit=5'
     s1, b1 = http('GET', base + sel, {'apikey': anon})
     s2, b2 = http('GET', base + sel, {'apikey': anon, 'Authorization': 'Bearer ' + anon})
@@ -103,13 +111,15 @@ def probe(base, anon):
     s, b = rpc('admin_list', {'p_key': '__wrong_key__', 'p_status': 'ALL'})
     check('admin_list 잘못된 키 → ADMIN_DENIED', s == 400 and 'ADMIN_DENIED' in b, 'status=%s' % s)
 
-    # 위 호출 뒤에도 행이 0건인지 확인 (비파괴 증명)
+    # 위 호출 뒤에도 행 수가 그대로인지 확인 (비파괴 증명)
     s, b = http('GET', base + '/rest/v1/units?select=id', {'apikey': anon})
-    if s == 200:
+    if s == 200 and baseline is not None:
         try:
-            check('테스트 후 데이터 0건 유지', json.loads(b) == [], 'rows=%s' % b[:40])
+            after = len(json.loads(b))
+            check('테스트가 데이터를 만들지 않음 (전후 행 수 동일)', after == baseline,
+                  'before=%s after=%s' % (baseline, after))
         except json.JSONDecodeError:
-            check('테스트 후 데이터 0건 유지', False, b[:80])
+            check('테스트가 데이터를 만들지 않음 (전후 행 수 동일)', False, b[:80])
     return table_ok, rpc_ok, notfound_ok
 
 

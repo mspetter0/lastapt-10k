@@ -7,7 +7,7 @@
 
 검증 항목
   1) 임시 신청 → 임시 입주권 카드 PNG 생성/다운로드
-  2) 중복 호수·중복 아이디 차단
+  2) 중복 호수·중복 아이디 차단 (중복 아이디는 기존 동·호수·상태를 안내)
   3) 관리자 로그인(오답/정답) → 대기 목록 → 아이디 복사/인스타 링크
   4) 클릭 1번 승인 → 입주번호 발급 → 정식 카드 조회/다운로드
   5) CSV 내보내기
@@ -228,11 +228,32 @@ def run_flow(pw, base, backend):
     check('[%s] 신청 호수 pending 표시' % backend, 'pending' in (cell(page, 1).get_attribute('class') or ''),
           cell(page, 1).get_attribute('class'))
 
-    # ---- 3. 중복 차단 ----
+    # ---- 3. 중복 차단 (+ 이미 신청한 동·호수 안내) ----
     apply_unit(page, 2, HANDLE.upper(), '두 번째 역할')
     page.wait_for_selector('#apply-error:not([hidden])', timeout=15000)
-    check('[%s] 중복 아이디 차단' % backend, '이미 이 아이디로' in page.inner_text('#apply-error'), page.inner_text('#apply-error'))
+    dup_text = page.inner_text('#apply-error')
+    check('[%s] 중복 아이디 차단' % backend, '이미 신청한 세대가 있어요' in dup_text, dup_text)
+    check('[%s] 중복 시 기존 동·층·호수 안내' % backend, 'A동 100층 1호' in dup_text, dup_text)
+    check('[%s] 중복 시 기존 상태(임시 대기) 안내' % backend, '임시 입주권 대기' in dup_text, dup_text)
     page.click('#apply-modal .icon-btn')
+
+    # '@' 생략 + 대소문자 혼용 변형도 같은 기존 호수로 안내
+    apply_unit(page, 3, 'E2E_Tester', '세 번째 역할')
+    page.wait_for_selector('#apply-error:not([hidden])', timeout=15000)
+    dup_text2 = page.inner_text('#apply-error')
+    check('[%s] @ 생략·대소문자 변형도 기존 호수 안내' % backend, 'A동 100층 1호' in dup_text2, dup_text2)
+    check('[%s] 중복 안내에 「내 입주권 보기」 버튼' % backend, page.is_visible('#btn-show-mine'),
+          page.locator('#btn-show-mine').count())
+    shot(page, 'dup-handle-hint-%s' % backend)
+    page.click('#btn-show-mine')
+    page.wait_for_selector('#card-modal.open', timeout=15000)
+    check('[%s] 「내 입주권 보기」로 기존 카드 열기' % backend,
+          page.inner_text('#card-title').strip() == '임시 입주권' and 'A동 100층 1호' in page.inner_text('#card-sub'),
+          page.inner_text('#card-title') + ' / ' + page.inner_text('#card-sub'))
+    page.click('#card-modal .icon-btn')
+    page.wait_for_selector('#card-modal.open', state='hidden')
+    check('[%s] 중복 시도 후에도 대기 1세대' % backend, page.inner_text('#pending-count').strip() == '1',
+          page.inner_text('#pending-count'))
 
     unit_dup = page.evaluate("""async () => {
         try { await DB.apply({dong:'A', floor:100, unit:1, handle:'@other_user', role:'중복 호수 테스트'}); return 'OK'; }
