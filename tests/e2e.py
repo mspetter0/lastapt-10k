@@ -195,6 +195,16 @@ def run_flow(pw, base, backend):
     cells = page.locator('.floor-row').first.locator('.unit').count()
     check('[%s] 한 층 10호 렌더' % backend, cells == 10, cells)
 
+    # 구간 전환 / 101F 미스터리
+    page.click('.zone-btn[data-zone="mid"]')
+    check('[%s] 중층 40개 층 렌더' % backend, page.locator('.floor-row').count() == 40,
+          page.locator('.floor-row').count())
+    page.click('.zone-btn[data-zone="royal"]')
+    page.click('#mystery-btn')
+    page.wait_for_selector('#apply-modal.open')
+    check('[%s] 101F 0호 미스터리 칸' % backend, '101층' in page.inner_text('#apply-title'), page.inner_text('#apply-title'))
+    page.click('#apply-modal .icon-btn')
+
     # ---- 2. 임시 신청 ----
     apply_unit(page, 1, HANDLE, '옥상 삼계탕집 사장')
     page.wait_for_selector('#card-modal.open', timeout=15000)
@@ -294,6 +304,17 @@ def run_flow(pw, base, backend):
     check('[%s] 명단에 입주자 표시' % backend, HANDLE in page.inner_text('#feed-list'), page.inner_text('#feed-list')[:120].replace('\n', ' | '))
     check('[%s] 호수 정식 점등' % backend, 'royal-occ' in (cell(page, 1).get_attribute('class') or ''),
           cell(page, 1).get_attribute('class'))
+
+    page.fill('#search-input', '@e2e_tester')
+    page.wait_for_timeout(350)
+    check('[%s] 아이디 검색 결과 1세대' % backend, '1세대' in page.inner_text('#feed-cnt'), page.inner_text('#feed-cnt'))
+    check('[%s] 검색 시 비해당 호수 흐림' % backend, page.locator('.unit.dim').count() > 0,
+          page.locator('.unit.dim').count())
+    page.fill('#search-input', 'zzzz-not-found')
+    page.wait_for_timeout(350)
+    check('[%s] 검색 결과 없음 안내' % backend, '없습니다' in page.inner_text('#feed-list'), page.inner_text('#feed-list')[:60])
+    page.fill('#search-input', '')
+    page.wait_for_timeout(350)
 
     page.click('#btn-lookup-open')
     page.wait_for_selector('#lookup-modal.open')
