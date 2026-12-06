@@ -80,8 +80,9 @@
     <div class="filter-row">
       <div class="zone-tabs" role="tablist" aria-label="층 구간">
         <button class="zone-btn active" data-zone="royal" type="button">👑 로열층 90~100F</button>
-        <button class="zone-btn" data-zone="mid" type="button">중층 50~89F</button>
-        <button class="zone-btn" data-zone="low" type="button">저층 1~49F</button>
+        <button class="zone-btn" data-zone="high" type="button">고층 65~89F</button>
+        <button class="zone-btn" data-zone="mid" type="button">중층 35~64F</button>
+        <button class="zone-btn" data-zone="low" type="button">저층 1~34F</button>
       </div>
       <div class="search-wrap">
         <input class="search-box" id="search-input" type="search" placeholder="호수 · 아이디 · 역할 검색 (번호 입력 후 Enter = 이동)" aria-label="호수, 아이디, 역할 검색" />
@@ -222,7 +223,7 @@
   <section class="grade-section" id="grades" aria-labelledby="grade-title">
     <div class="grade-head">
       <h2 id="grade-title">세대 등급 · 층 구간</h2>
-      <p>같은 10,000세대라도 층마다 다릅니다. 카드는 <b>층 구간</b>이고, 실제 입주 등급(ROYAL / MIDDLE / BASE)은 카드 안에 표시됩니다. 누르면 그 층 구간으로 바로 이동합니다.</p>
+      <p>같은 10,000세대라도 층마다 다릅니다. 카드는 <b>층 구간</b>이고, 실제 입주 등급(ROYAL / HIGH / MIDDLE / LOW)은 카드 안에 표시됩니다. 누르면 그 층 구간으로 바로 이동합니다.</p>
     </div>
     <div class="grade-grid" id="grade-grid">
       <button class="grade-card royal" type="button" data-tier="royal" aria-pressed="false">
@@ -237,21 +238,21 @@
         <span class="gc-range">65~89F · 2,500세대</span>
         <span class="gc-stars" aria-label="별 4개">★★★★☆</span>
         <span class="gc-occ" data-tier-occ="high">0 / 2,500 입주</span>
-        <span class="gc-grade">입주 등급 MIDDLE</span>
+        <span class="gc-grade">입주 등급 HIGH</span>
       </button>
       <button class="grade-card mid" type="button" data-tier="mid" aria-pressed="false">
-        <span class="gc-top"><span class="gc-name">중층</span><span class="gc-badge">MID</span></span>
+        <span class="gc-top"><span class="gc-name">중층</span><span class="gc-badge">MIDDLE</span></span>
         <span class="gc-range">35~64F · 3,000세대</span>
         <span class="gc-stars" aria-label="별 3개">★★★☆☆</span>
         <span class="gc-occ" data-tier-occ="mid">0 / 3,000 입주</span>
-        <span class="gc-grade">입주 등급 MIDDLE · BASE</span>
+        <span class="gc-grade">입주 등급 MIDDLE</span>
       </button>
       <button class="grade-card low" type="button" data-tier="low" aria-pressed="false">
         <span class="gc-top"><span class="gc-name">저층</span><span class="gc-badge">LOW</span></span>
         <span class="gc-range">1~34F · 3,400세대</span>
         <span class="gc-stars" aria-label="별 2개">★★☆☆☆</span>
         <span class="gc-occ" data-tier-occ="low">0 / 3,400 입주</span>
-        <span class="gc-grade">입주 등급 BASE</span>
+        <span class="gc-grade">입주 등급 LOW</span>
       </button>
     </div>
   </section>
@@ -293,7 +294,7 @@
   <section class="notice-card">
     <h2>입주 안내</h2>
     <ol>
-      <li><b>빈 호수 선택</b> — 동·층·호수를 고르면 등급(로열 90~100F / 중층 50~89F / 저층 1~49F)이 정해집니다.</li>
+      <li><b>빈 호수 선택</b> — 동·층·호수를 고르면 등급(로열 90~100F / 고층 65~89F / 중층 35~64F / 저층 1~34F)이 정해집니다.</li>
       <li><b>임시 입주권 발급</b> — 인스타그램 아이디와 아파트에서 맡을 역할을 적으면 바로 카드 PNG가 나옵니다.</li>
       <li><b>팔로우 확인 → 정식 입주권</b> — <a class="inline-link" href="https://instagram.com/lastapt_10k" target="_blank" rel="noopener">@lastapt_10k</a>를 팔로우하면 운영자가 확인 후 정식 입주권으로 확정합니다.</li>
       <li><b>조회·재발급</b> — 아이디로 언제든 정식 입주권 카드를 다시 저장할 수 있습니다. 언팔로우 시 회수됩니다.</li>

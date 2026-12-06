@@ -101,6 +101,8 @@ def normalize_role(raw):
 
 
 def grade_of(floor):
+    # 저장용 등급 — 기존 units.grade(ROYAL/MIDDLE/BASE) 스키마·데이터 호환용.
+    # 화면 표시는 프런트엔드 DB.tierOf(floor) 4단계(ROYAL/HIGH/MIDDLE/LOW)가 담당한다.
     if floor >= 90:
         return 'ROYAL'
     if floor >= 50:

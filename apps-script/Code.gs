@@ -116,6 +116,7 @@ function normalizeRole_(raw) {
   return String(raw || '').replace(/\s+/g, ' ').trim();
 }
 function gradeOf_(floor) {
+  // 저장용 등급 — 기존 시트의 ROYAL/MIDDLE/BASE 값과 호환. 화면 표시는 DB.tierOf 4단계 사용.
   return floor >= 90 ? 'ROYAL' : (floor >= 50 ? 'MIDDLE' : 'BASE');
 }
 function nowIso_() { return new Date().toISOString(); }

@@ -86,17 +86,33 @@
   function normalizeRole(raw) {
     return String(raw == null ? '' : raw).replace(/\s+/g, ' ').trim();
   }
+  /* 저장용 등급 — units.grade 컬럼(check: ROYAL/MIDDLE/BASE)과 기존 데이터 호환용.
+     화면에 보이는 등급은 반드시 아래 tierOf(floor) 4단계를 쓴다. */
   function gradeOf(floor) {
     if (floor >= 90) return 'ROYAL';
     if (floor >= 50) return 'MIDDLE';
     return 'BASE';
   }
-  var GRADE_LABEL = { ROYAL: '로열', MIDDLE: '미들', BASE: '베이스' };
-  var GRADE_LINE = {
+
+  /* 표시용 등급 4단계 — 로열 90~100F / 고층 65~89F / 중층 35~64F / 저층 1~34F */
+  function tierOf(floor) {
+    var f = parseInt(floor, 10);
+    if (f >= 90) return 'ROYAL';
+    if (f >= 65) return 'HIGH';
+    if (f >= 35) return 'MIDDLE';
+    return 'LOW';
+  }
+  var TIER_KEY = { ROYAL: 'royal', HIGH: 'high', MIDDLE: 'mid', LOW: 'low' };
+  function tierKeyOf(floor) { return TIER_KEY[tierOf(floor)]; }
+  var TIER_LABEL = { ROYAL: '로열', HIGH: '고층', MIDDLE: '중층', LOW: '저층' };
+  var TIER_LINE = {
     ROYAL: 'ROYAL · 로열층 (90~100F)',
-    MIDDLE: 'MIDDLE · 중층 (50~89F)',
-    BASE: 'BASE · 저층 (1~49F)'
+    HIGH: 'HIGH · 고층 (65~89F)',
+    MIDDLE: 'MIDDLE · 중층 (35~64F)',
+    LOW: 'LOW · 저층 (1~34F)'
   };
+  var GRADE_LABEL = TIER_LABEL;
+  var GRADE_LINE = TIER_LINE;
   function unitCode(dong, floor, unit) {
     return dong + '-' + floor + '-' + unit;
   }
@@ -402,6 +418,10 @@
     TOTAL_UNITS: TOTAL_UNITS,
     GRADE_LABEL: GRADE_LABEL,
     GRADE_LINE: GRADE_LINE,
+    TIER_LABEL: TIER_LABEL,
+    TIER_LINE: TIER_LINE,
+    tierOf: tierOf,
+    tierKeyOf: tierKeyOf,
     MESSAGES: MESSAGES,
     gradeOf: gradeOf,
     unitCode: unitCode,

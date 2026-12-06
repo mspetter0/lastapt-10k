@@ -12,7 +12,7 @@
   var TIERS = {
     royal: { key: 'royal', name: '로열층', en: 'ROYAL', top: 100, bottom: 90, stars: 5, cap: 11 * 10 * DONGS.length },
     high:  { key: 'high', name: '고층', en: 'HIGH', top: 89, bottom: 65, stars: 4, cap: 25 * 10 * DONGS.length },
-    mid:   { key: 'mid', name: '중층', en: 'MID', top: 64, bottom: 35, stars: 3, cap: 30 * 10 * DONGS.length },
+    mid:   { key: 'mid', name: '중층', en: 'MIDDLE', top: 64, bottom: 35, stars: 3, cap: 30 * 10 * DONGS.length },
     low:   { key: 'low', name: '저층', en: 'LOW', top: 34, bottom: 1, stars: 2, cap: 34 * 10 * DONGS.length }
   };
 
@@ -52,10 +52,8 @@
     });
   }
   function zoneRange(zone) {
-    if (zone === 'royal') return [100, 90];
-    if (zone === 'mid') return [89, 50];
-    if (zone === 'low') return [49, 1];
-    return [100, 1];
+    var tier = TIERS[zone];
+    return tier ? [tier.top, tier.bottom] : [100, 1];
   }
   function tierRange(t) {
     var tier = TIERS[t];
@@ -292,7 +290,7 @@
       item.innerHTML =
         '<span class="res-top">' +
         '<span class="res-unit">' + esc(u.dong + '동 ' + u.floor + '층 ' + u.unit + '호') + '</span>' +
-        '<span class="res-tag' + (u.floor >= 90 ? '' : ' general') + '">' + (u.floor >= 90 ? '로열' : (DB.GRADE_LABEL[u.grade] || '일반')) + '</span>' +
+        '<span class="res-tag' + (DB.tierOf(u.floor) === 'ROYAL' ? '' : ' general') + '">' + (DB.TIER_LABEL[DB.tierOf(u.floor)] || '일반') + '</span>' +
         '</span>' +
         '<span class="res-handle">' + esc(u.handle) + '</span>' +
         '<span class="res-role">' + esc(u.role) + '</span>';
@@ -523,7 +521,7 @@
     if ($('search-input')) $('search-input').value = '';
     state.dong = dong;
     state.tier = null;
-    state.zone = floor >= 90 ? 'royal' : (floor >= 50 ? 'mid' : 'low');
+    state.zone = DB.tierKeyOf(floor);
     state.hl = code;
     renderDongs();
     renderTower();
@@ -737,7 +735,7 @@
   });
 
   /* ---------------- 신청 모달 ---------------- */
-  function gradeFor(floor) { return DB.gradeOf(floor); }
+  function gradeFor(floor) { return DB.tierOf(floor); }
 
   function openApply(floor, unitNo, record) {
     state.selected = { dong: state.dong, floor: floor, unit: unitNo };
@@ -745,7 +743,7 @@
 
     var title = DB.unitText(state.dong, floor, unitNo);
     $('apply-title').textContent = (record ? (record.status === 'CONFIRMED' ? '🔑 ' : '⏳ ') : '') + title;
-    $('apply-sub').textContent = (floor >= 90 ? '로열층 · ' : '') + (record
+    $('apply-sub').textContent = (DB.TIER_LABEL[gradeFor(floor)] || '') + ' · ' + (record
       ? (record.status === 'CONFIRMED' ? '정식 입주 완료' : '임시 입주권 대기 중')
       : '빈 세대');
 

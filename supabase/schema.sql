@@ -36,7 +36,7 @@ create table if not exists public.units (
   unit         smallint not null check (unit between 1 and 10),
   handle       text not null,                       -- '@minsu54' (소문자 정규화)
   role         text not null default '' check (char_length(role) <= 60),
-  grade        text not null check (grade in ('ROYAL','MIDDLE','BASE')),
+  grade        text not null check (grade in ('ROYAL','MIDDLE','BASE')), -- 저장용 3값(기존 데이터 호환). 화면 등급은 프런트에서 층 기준 4단계로 계산
   status       text not null default 'PENDING' check (status in ('PENDING','CONFIRMED','REVOKED')),
   resident_no  text,                                -- '10K-0001' (승인 시 발급)
   created_at   timestamptz not null default now(),

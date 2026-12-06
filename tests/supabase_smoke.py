@@ -156,7 +156,7 @@ def browser_check(base_url, sb_host):
         adapter = page.evaluate('window.DB && window.DB.adapterId')
         toast = page.locator('#toast').inner_text() if page.locator('#toast').count() else ''
         cells = page.locator('button.unit').count()
-        # 기본 구간(로열 90~100F) 110칸 → 저층(1~49F)으로 전환해 재렌더도 확인
+        # 기본 구간(로열 90~100F) 110칸 → 저층(1~34F)으로 전환해 재렌더도 확인
         page.click('button.zone-btn[data-zone="low"]')
         page.wait_for_timeout(300)
         cells_low = page.locator('button.unit').count()
@@ -208,7 +208,7 @@ def browser_check(base_url, sb_host):
     check('관리자 틀린 비밀번호 → 거부 문구', '비밀번호가 맞지 않습니다' in admin_text,
           admin_text.replace('\n', ' ')[:80])
     check('로열 구간 그리드 렌더 (11층×10 = 110칸)', cells == 110, 'cells=%d' % cells)
-    check('구간 전환 재렌더 (저층 49층×10 = 490칸)', cells_low == 490, 'cells=%d' % cells_low)
+    check('구간 전환 재렌더 (저층 34층×10 = 340칸)', cells_low == 340, 'cells=%d' % cells_low)
     return res, cells
 
 

@@ -228,8 +228,9 @@
     ctx.font = font(26, 700, MONO);
     ctx.fillText(code, 92, labelY + size + 6 + 42);
 
-    /* 등급 */
-    var gradeText = (global.DB && global.DB.GRADE_LINE) ? global.DB.GRADE_LINE[d.grade || 'BASE'] : (d.grade || 'BASE');
+    /* 등급 — 층 기준 4단계 (로열 90~100F / 고층 65~89F / 중층 35~64F / 저층 1~34F) */
+    var tier = (global.DB && global.DB.tierOf) ? global.DB.tierOf(d.floor) : 'LOW';
+    var gradeText = (global.DB && global.DB.GRADE_LINE) ? (global.DB.GRADE_LINE[tier] || tier) : tier;
     ctx.font = font(22, 700, MONO);
     var gw = ctx.measureText(gradeText).width + 40;
     var gyi = labelY + size + 84;

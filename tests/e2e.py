@@ -212,11 +212,35 @@ def run_flow(pw, base, backend):
     check('[%s] 섹션 순서 (히어로→배치도→지도→마일스톤→등급→명단→역할)' % backend,
           order == sorted(order) and -1 not in order, order)
 
-    # 구간 전환 / 101F 미스터리
+    # 구간 전환 (4단계) / 101F 미스터리
+    zone_labels = page.eval_on_selector_all('.zone-btn', 'els => els.map(e => e.textContent.trim())')
+    check('[%s] 층 구간 탭 4단계' % backend,
+          len(zone_labels) == 4 and '고층 65~89F' in zone_labels and '중층 35~64F' in zone_labels
+          and '저층 1~34F' in zone_labels, zone_labels)
+    page.click('.zone-btn[data-zone="high"]')
+    check('[%s] 고층 25개 층 렌더' % backend, page.locator('.floor-row').count() == 25,
+          page.locator('.floor-row').count())
     page.click('.zone-btn[data-zone="mid"]')
-    check('[%s] 중층 40개 층 렌더' % backend, page.locator('.floor-row').count() == 40,
+    check('[%s] 중층 30개 층 렌더' % backend, page.locator('.floor-row').count() == 30,
+          page.locator('.floor-row').count())
+    cell(page, 1).click()
+    page.wait_for_selector('#apply-modal.open')
+    check('[%s] 신청 모달 등급 4단계 (중층 35~64F)' % backend,
+          page.inner_text('#apply-grade').strip() == 'MIDDLE · 중층 (35~64F)',
+          page.inner_text('#apply-grade'))
+    check('[%s] 신청 모달 부제에 중층 표기' % backend, page.inner_text('#apply-sub').strip().startswith('중층'),
+          page.inner_text('#apply-sub'))
+    page.click('#apply-modal .icon-btn')
+    page.click('.zone-btn[data-zone="low"]')
+    check('[%s] 저층 34개 층 렌더' % backend, page.locator('.floor-row').count() == 34,
           page.locator('.floor-row').count())
     page.click('.zone-btn[data-zone="royal"]')
+    tiers = page.evaluate("() => [1, 34, 35, 64, 65, 89, 90, 100].map(f => DB.tierOf(f))")
+    check('[%s] 등급 경계 4단계 (1/34/35/64/65/89/90/100F)' % backend,
+          tiers == ['LOW', 'LOW', 'MIDDLE', 'MIDDLE', 'HIGH', 'HIGH', 'ROYAL', 'ROYAL'], tiers)
+    notice = page.inner_text('.notice-card')
+    check('[%s] 입주 안내 4단계 문구' % backend,
+          '로열 90~100F / 고층 65~89F / 중층 35~64F / 저층 1~34F' in notice, notice[:120])
     page.click('#mystery-btn')
     page.wait_for_selector('#apply-modal.open')
     check('[%s] 101F 0호 미스터리 칸' % backend, '101층' in page.inner_text('#apply-title'), page.inner_text('#apply-title'))
@@ -303,6 +327,8 @@ def run_flow(pw, base, backend):
           page.locator('#admin-list .admin-row').count())
     row_text = page.inner_text('#admin-list .admin-row')
     check('[%s] 대기 행에 아이디/호수' % backend, HANDLE in row_text and 'A동 100층 1호' in row_text, row_text.replace('\n', ' | '))
+    grade_chip = page.evaluate("() => { const el = document.querySelector('#admin-list .grade-chip'); return el ? el.textContent.trim() : ''; }")
+    check('[%s] 관리자 등급 칩 4단계 (로열)' % backend, grade_chip == '로열', grade_chip)
     href = page.locator('#admin-list .c-handle a').first.get_attribute('href')
     check('[%s] 인스타 바로 열기 링크' % backend, href == 'https://instagram.com/e2e_tester', href)
 
@@ -334,6 +360,7 @@ def run_flow(pw, base, backend):
     csv_dl.value.save_as(str(csv_path))
     csv_text = csv_path.read_text(encoding='utf-8-sig')
     check('[%s] CSV 내보내기' % backend, '인스타그램' in csv_text and HANDLE in csv_text, csv_text.splitlines()[0] if csv_text else '')
+    check('[%s] CSV 등급 4단계 표기 (로열)' % backend, '로열' in csv_text, csv_text.splitlines()[1] if len(csv_text.splitlines()) > 1 else '')
 
     # ---- 6. 공개 사이트 반영 + 조회 ----
     open_index(page, base, backend)
@@ -560,6 +587,10 @@ def run_upgrade_ui(page, backend):
     page.fill('#bot-handle', '@no_such_user_zz')
     page.click('#bot-submit')
     page.wait_for_selector('#bot-result .br-err', timeout=8000)
+    # 로딩 문구(같은 .br-err)가 아니라 실제 결과 문구가 올 때까지 대기
+    page.wait_for_function(
+        "() => { const el = document.querySelector('#bot-result .br-err'); return el && el.textContent.indexOf('확인하는 중') === -1; }",
+        timeout=8000)
     check(tag + '봇 — 없는 아이디 안내', '없' in page.inner_text('#bot-result'),
           page.inner_text('#bot-result').replace('\n', ' | '))
     page.click('#bot-close')

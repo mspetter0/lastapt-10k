@@ -206,9 +206,9 @@
     var grade = document.createElement('span');
     grade.className = 'c-grade';
     var chip = document.createElement('span');
-    var g = (r.grade || DB.gradeOf(r.floor));
-    chip.className = 'grade-chip' + (g === 'MIDDLE' ? ' middle' : (g === 'BASE' ? ' base' : ''));
-    chip.textContent = DB.GRADE_LABEL[g] || g;
+    var g = DB.tierOf(r.floor);
+    chip.className = 'grade-chip ' + g.toLowerCase();
+    chip.textContent = DB.TIER_LABEL[g] || g;
     grade.appendChild(chip);
 
     var handle = document.createElement('span');
@@ -400,7 +400,7 @@
       lines.push([
         STATUS_LABEL[r.status] || r.status,
         r.dong, r.floor, r.unit,
-        DB.GRADE_LABEL[r.grade] || r.grade,
+        DB.TIER_LABEL[DB.tierOf(r.floor)] || DB.tierOf(r.floor),
         r.handle, r.role || '',
         r.resident_no || '',
         r.created_at || '', r.confirmed_at || '', r.revoked_at || ''
