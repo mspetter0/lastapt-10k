@@ -1,0 +1,5 @@
+{
+  "_comment": "복사해서 server/config.json 으로 저장한 뒤 adminKey를 바꾸세요. config.json 은 저장소에 올라가지 않습니다.",
+  "adminKey": "lastapt1010",
+  "port": 8081
+}

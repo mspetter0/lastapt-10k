@@ -27,7 +27,7 @@ lastapt-10k/
 │     └─ admin.js             # 관리자 로직
 ├─ server/
 │  ├─ local_server.py         # 로컬 테스트 서버 (정적 파일 + /api)
-│  └─ config.json             # 로컬 관리자 비밀번호 (기본 lastapt1010)
+│  └─ config.example.json     # 복사해서 config.json 으로 (로컬 관리자 비밀번호)
 ├─ supabase/schema.sql        # Supabase 테이블·RLS·RPC 함수
 ├─ apps-script/Code.gs        # Google Sheets 백엔드
 └─ tests/e2e.py               # Playwright E2E (110개 체크)
@@ -38,11 +38,15 @@ lastapt-10k/
 ```bash
 python3 server/local_server.py          # http://localhost:8081
 # 관리자: http://localhost:8081/admin.html  (기본 비밀번호 lastapt1010)
+
+# 비밀번호를 바꾸려면
+cp server/config.example.json server/config.json   # adminKey 수정
 ```
 
 - 서버 없이 화면만 보고 싶으면 `index.html`을 브라우저로 열어도 됩니다(기본 `backend: 'mock'` → localStorage).
 - `?backend=local` 을 붙이면 로컬 서버 API를 사용합니다. (예: `http://localhost:8081/index.html?backend=local`)
 - 데이터 파일: `server/data.json` (git 제외). 지우면 초기화됩니다.
+- `server/config.json` 은 비밀번호가 들어가므로 저장소에 올리지 않습니다(.gitignore).
 
 ## 3. GitHub Pages 배포
 

@@ -8,3 +8,6 @@ tests/shots/
 # OS
 .DS_Store
 Thumbs.db
+
+# 로컬 관리자 비밀번호 (config.example.json 을 복사해 사용)
+server/config.json

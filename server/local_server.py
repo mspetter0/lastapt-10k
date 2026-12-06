@@ -243,8 +243,18 @@ def handle_action(action, payload, headers):
 class Handler(SimpleHTTPRequestHandler):
     server_version = 'LastAptLocal/1.0'
 
+    # 로컬 서버는 공개 배포용이 아닙니다. 정적 파일은 아래 경로만 서빙합니다.
+    # (server/config.json 같은 비밀 파일이 그대로 내려가지 않도록)
+    ALLOWED_PREFIXES = ('/assets/',)
+    ALLOWED_FILES = ('/', '/index.html', '/admin.html', '/robots.txt', '/.nojekyll', '/favicon.ico')
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=ROOT, **kwargs)
+
+    def _is_public_file(self, path):
+        if path in self.ALLOWED_FILES:
+            return True
+        return any(path.startswith(p) for p in self.ALLOWED_PREFIXES)
 
     # ---- 공통 ----
     def _cors(self):
@@ -271,8 +281,12 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
-        if self.path.split('?')[0] in ('/api', '/api/health'):
+        path = self.path.split('?')[0]
+        if path in ('/api', '/api/health'):
             self._json(200, {'ok': True, 'data': {'backend': 'local', 'units': len(load_db()['units'])}})
+            return
+        if not self._is_public_file(path):
+            self._json(404, {'ok': False, 'error': {'code': 'NOT_FOUND', 'message': 'not found'}})
             return
         return super().do_GET()
 
