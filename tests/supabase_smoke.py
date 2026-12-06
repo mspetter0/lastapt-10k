@@ -86,6 +86,30 @@ def probe(base, anon):
     if rpc_ok:
         check('없는 아이디 → NOT_FOUND (조회만, 테스트 데이터 0건 유지)', notfound_ok,
               'status=%s body=%s' % (rpc_status, rpc_body[:120]))
+
+    # 쓰기 RPC 검증 — 입력 검증 단계에서 거부되는 요청만 보냄 (행 생성 없음)
+    def rpc(fn, args):
+        return http('POST', base + '/rest/v1/rpc/' + fn,
+                    {'apikey': anon, 'Content-Type': 'application/json'}, args)
+
+    s, b = rpc('apply_unit', {'p_dong': 'Z', 'p_floor': 1, 'p_unit': 1,
+                              'p_handle': '@__smoke__', 'p_role': '검증'})
+    check('apply_unit 입력검증 (없는 동 Z → INVALID_UNIT)', s == 400 and 'INVALID_UNIT' in b, 'status=%s' % s)
+    s, b = rpc('apply_unit', {'p_dong': 'A', 'p_floor': 1, 'p_unit': 1,
+                              'p_handle': 'x', 'p_role': '검증'})
+    check('apply_unit 입력검증 (잘못된 아이디 → INVALID_HANDLE)', s == 400 and 'INVALID_HANDLE' in b, 'status=%s' % s)
+    s, b = rpc('admin_stats', {'p_key': '__wrong_key__'})
+    check('admin_stats 잘못된 키 → ADMIN_DENIED', s == 400 and 'ADMIN_DENIED' in b, 'status=%s' % s)
+    s, b = rpc('admin_list', {'p_key': '__wrong_key__', 'p_status': 'ALL'})
+    check('admin_list 잘못된 키 → ADMIN_DENIED', s == 400 and 'ADMIN_DENIED' in b, 'status=%s' % s)
+
+    # 위 호출 뒤에도 행이 0건인지 확인 (비파괴 증명)
+    s, b = http('GET', base + '/rest/v1/units?select=id', {'apikey': anon})
+    if s == 200:
+        try:
+            check('테스트 후 데이터 0건 유지', json.loads(b) == [], 'rows=%s' % b[:40])
+        except json.JSONDecodeError:
+            check('테스트 후 데이터 0건 유지', False, b[:80])
     return table_ok, rpc_ok, notfound_ok
 
 
@@ -128,6 +152,19 @@ def browser_check(base_url, sb_host):
         cells_low = page.locator('button.unit').count()
         page.screenshot(path=str(SHOTS / 'supabase-index-390.png'))
 
+        # 관리자 콘솔도 같은 백엔드로 뜨는지 (틀린 비밀번호 → 거부 문구)
+        admin = ctx.new_page()
+        admin.goto(base_url + '/admin.html', wait_until='domcontentloaded')
+        admin.wait_for_function("document.body.dataset.ready === '1'", timeout=20000)
+        admin_ready = admin.evaluate("window.DB && window.DB.backend")
+        gate_visible = admin.locator('input[type="password"]').count() > 0
+        if gate_visible:
+            admin.fill('input[type="password"]', 'definitely-wrong-key')
+            admin.keyboard.press('Enter')
+            admin.wait_for_timeout(1500)
+        admin_text = admin.inner_text('body')
+        admin.screenshot(path=str(SHOTS / 'supabase-admin-390.png'))
+
         # db.js 어댑터를 직접 호출해 오류 코드까지 확인
         res = page.evaluate("""async () => {
           const out = {};
@@ -152,6 +189,14 @@ def browser_check(base_url, sb_host):
     bad = [(m, u, h.get('authorization')) for m, u, h in seen
            if h.get('authorization') and 'sb_publishable_' in h.get('authorization', '')]
     check('Authorization: Bearer <publishable> 미전송', not bad, '위반 %d건' % len(bad))
+    check('DB.listUnits 실데이터 로드', res['list'].get('ok'), json.dumps(res['list'], ensure_ascii=False))
+    check('DB.lookup 없는 아이디 → NOT_FOUND 코드', res['lookup'].get('code') == 'NOT_FOUND',
+          json.dumps(res['lookup'], ensure_ascii=False))
+    check('연결 오류 토스트 없음', 'Could not find' not in toast and 'permission denied' not in toast,
+          toast.strip()[:80])
+    check('admin.html 도 supabase 로 로딩', admin_ready == 'supabase', str(admin_ready))
+    check('관리자 틀린 비밀번호 → 거부 문구', '비밀번호가 맞지 않습니다' in admin_text,
+          admin_text.replace('\n', ' ')[:80])
     check('로열 구간 그리드 렌더 (11층×10 = 110칸)', cells == 110, 'cells=%d' % cells)
     check('구간 전환 재렌더 (저층 49층×10 = 490칸)', cells_low == 490, 'cells=%d' % cells_low)
     return res, cells

@@ -62,6 +62,13 @@ create policy units_public_read on public.units
   for select to anon, authenticated
   using (status in ('PENDING','CONFIRMED'));
 
+-- 테이블 권한: Supabase 신규 프로젝트는 RLS 정책만으로는 부족하고 GRANT 가 따로 필요합니다.
+-- (없으면 REST 조회가 42501 "permission denied for table units" 로 막힙니다)
+grant usage on schema public to anon, authenticated;
+grant select on public.units to anon, authenticated;
+revoke insert, update, delete on public.units from anon, authenticated;
+revoke all on public.app_config from anon, authenticated;
+
 -- ------------------------------------------------------------
 -- 3. 관리자 키 확인 (외부에서 직접 호출 금지)
 -- ------------------------------------------------------------
