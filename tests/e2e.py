@@ -91,8 +91,8 @@ def png_size(path):
 
 
 def index_url(base, backend):
-    suffix = '' if backend == 'mock' else '?backend=' + backend
-    return base + '/index.html' + suffix
+    # 배포 기본값이 supabase 로 바뀌어도 테스트가 백엔드를 직접 지정하도록 항상 붙인다.
+    return base + '/index.html?backend=' + backend
 
 
 def open_index(page, base, backend):
@@ -102,8 +102,7 @@ def open_index(page, base, backend):
 
 
 def open_admin(page, base, backend):
-    suffix = '' if backend == 'mock' else '?backend=' + backend
-    page.goto(base + '/admin.html' + suffix, wait_until='domcontentloaded')
+    page.goto(base + '/admin.html?backend=' + backend, wait_until='domcontentloaded')
     page.wait_for_function("document.body.dataset.ready === '1'", timeout=20000)
 
 
@@ -183,7 +182,6 @@ def run_flow(pw, base, backend):
     ctx.route('https://cdn.jsdelivr.net/**', lambda route: route.abort())
     page = ctx.new_page()
     page.on('dialog', lambda d: d.accept())
-    q = '' if backend == 'mock' else '?backend=' + backend
 
     # ---- 1. 공개 사이트 ----
     open_index(page, base, backend)

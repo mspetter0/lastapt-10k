@@ -9,7 +9,7 @@
    ?backend=local 처럼 주소 뒤에 붙이면 이 파일보다 우선합니다. (테스트용)
    ============================================================ */
 window.LASTAPT_CONFIG = {
-  backend: 'mock',
+  backend: 'supabase',
 
   local: {
     // 서버와 같은 도메인에서 열면 '' (예: http://localhost:8081/)
@@ -18,8 +18,8 @@ window.LASTAPT_CONFIG = {
   },
 
   supabase: {
-    url: '',        // 예: 'https://abcdefghijk.supabase.co'
-    anonKey: ''     // Supabase Settings > API > anon public key
+    url: 'https://bdcqbzhqoigeolybwbbe.supabase.co',
+    anonKey: 'sb_publishable_CAyvMVJN0etcCr2m_rZrFg_MIpsELQ3'  // Supabase Settings > API > publishable key
   },
 
   gas: {

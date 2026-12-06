@@ -261,17 +261,25 @@
   }
 
   /* ---------------- 3) Supabase (REST + RPC) ---------------- */
+  // sb_publishable_... / sb_secret_... 키는 JWT가 아니므로
+  // Authorization: Bearer 로 보내면 401(JWT 파싱 실패)이 납니다. apikey 헤더만 붙입니다.
+  // 예전 anon/service_role JWT 키는 지금처럼 apikey + Bearer 둘 다 보냅니다.
+  function authHeaders(anon) {
+    var h = { 'apikey': anon };
+    if (!/^sb_(publishable|secret)_/.test(String(anon))) {
+      h['Authorization'] = 'Bearer ' + anon;
+    }
+    return h;
+  }
   function makeSupabaseAdapter(cfg) {
     var base = String(cfg.url || '').replace(/\/+$/, '');
     var anon = cfg.anonKey || '';
     function request(path, options) {
       if (!base || !anon) return Promise.reject(err('CONFIG'));
       var opt = options || {};
-      var headers = Object.assign({
-        'apikey': anon,
-        'Authorization': 'Bearer ' + anon,
-        'Content-Type': 'application/json'
-      }, opt.headers || {});
+      var headers = Object.assign(authHeaders(anon), opt.headers || {});
+      // multipart 등 직접 Content-Type 을 지정한 경우는 덮어쓰지 않음
+      if (!opt.headers || !opt.headers['Content-Type']) headers['Content-Type'] = 'application/json';
       return fetch(base + path, Object.assign({}, opt, { headers: headers })).then(function (res) {
         return res.text().then(function (text) {
           var data = null;
