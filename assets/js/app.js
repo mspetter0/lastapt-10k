@@ -569,6 +569,41 @@
       (rec ? (rec.status === 'CONFIRMED' ? '정식 입주 완료' : '임시 입주권 대기') : '빈 세대 · 지도에서 빛나는 점'), !rec);
   });
 
+  /* ---------------- 히어로: 내 호수 찾기 ---------------- */
+  var heroForm = $('hero-lookup-form');
+  if (heroForm) heroForm.addEventListener('submit', function (e) {
+    e.preventDefault();
+    var input = $('hero-handle');
+    var msg = $('hero-msg');
+    var btn = $('hero-lookup-btn');
+    var handle = input ? input.value : '';
+    if (msg) { msg.hidden = true; msg.className = 'hero-msg'; }
+    if (btn) btn.disabled = true;
+
+    DB.lookup(handle).then(function (rec) {
+      var unitText = DB.unitText(rec.dong, rec.floor, rec.unit);
+      guideToUnit(rec.unit_code, rec);
+      if (msg) {
+        msg.className = 'hero-msg ok';
+        msg.textContent = unitText + ' · ' + (rec.status === 'CONFIRMED' ? '정식 입주권' :
+          (rec.status === 'REVOKED' ? '회수된 입주권' : '임시 입주권')) + ' — 배치도에서 네 창문이 빛나고 있어요.';
+        msg.hidden = false;
+      }
+      toast(unitText + '로 안내했습니다.');
+    }).catch(function (err) {
+      var code = DB.errorCode(err);
+      if (msg) {
+        msg.className = 'hero-msg';
+        msg.textContent = code === 'NOT_FOUND'
+          ? '이 아이디로는 아직 입주권이 없어요. 아래 배치도에서 빈 창문을 골라 보세요.'
+          : DB.errorMessage(err);
+        msg.hidden = false;
+      }
+    }).then(function () {
+      if (btn) btn.disabled = false;
+    });
+  });
+
   /* ---------------- 안내 봇 ---------------- */
   var botPanel = $('bot-panel'), botBtn = $('bot-btn'), botBubble = $('bot-bubble');
 
@@ -581,12 +616,28 @@
     if (open) setTimeout(function () { $('bot-handle').focus(); }, 60);
   }
   if (botBtn) botBtn.addEventListener('click', function () { botToggle(); });
-  // 처음 말풍선은 잠시 뒤 조용히 접는다 (모바일에서 본문을 가리지 않도록)
+
+  // 첫 화면(배치도)을 가리지 않도록: 좁은 화면에서는 스크롤로 배치도를 지나친 뒤에 인사한다.
   if (botBubble) {
-    setTimeout(function () {
-      if (botPanel && !botPanel.hidden) return;
-      botBubble.hidden = true;
-    }, 9000);
+    var bubbleShown = false;
+    var heroGreeted = function () {
+      if (bubbleShown) return;
+      bubbleShown = true;
+      if (window.innerWidth < 560 && window.pageYOffset < 520) return;
+      botBubble.hidden = false;
+      setTimeout(function () {
+        if (botPanel && !botPanel.hidden) return;
+        botBubble.hidden = true;
+      }, 9000);
+    };
+    if (window.innerWidth < 560) botBubble.hidden = true;
+    else heroGreeted();
+    window.addEventListener('scroll', function () {
+      if (window.pageYOffset > 520) heroGreeted();
+    }, { passive: true });
+    window.addEventListener('resize', function () {
+      if (window.innerWidth >= 560 && !bubbleShown) heroGreeted();
+    });
   }
   var botClose = $('bot-close');
   if (botClose) botClose.addEventListener('click', function () { botToggle(false); });

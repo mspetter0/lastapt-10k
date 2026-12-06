@@ -30,18 +30,28 @@
 </header>
 
 <main class="wrap">
-  <section class="hero">
+  <!-- ============ HERO (컴팩트) ============ -->
+  <section class="hero hero-compact">
     <div class="hero-copy">
       <span class="badge"><span class="dot-live" aria-hidden="true"></span><span id="live-badge-text">입주 청약 실시간 가동 중</span></span>
       <h1>최후의 아파트 <span class="accent">1만</span></h1>
-      <p class="sub">팔로워 1명 = 1세대. 10,000세대가 모두 입주해야 마지막 성문이 닫힙니다.<br />
-        빈 창문을 골라 <b>임시 입주권</b>을 받고, <a class="inline-link" href="https://instagram.com/lastapt_10k" target="_blank" rel="noopener">@lastapt_10k</a> 팔로우 확인 후 <b>정식 입주권</b>으로 확정됩니다.</p>
-      <div class="hero-chips">
-        <span class="chip">🏢 A~J동 · 100층 · 10호</span>
-        <span class="chip">🗺️ 단지 3D 지도</span>
-        <span class="chip">👑 로열층 90~100F</span>
-        <span class="chip">🔒 101F 0호 관리소장실</span>
+      <p class="sub">팔로워 1명 = 1세대. 10,000세대가 모두 입주해야 마지막 성문이 닫힙니다.
+        아래 배치도에서 빈 창문을 눌러 <b>임시 입주권</b>을 받고, <a class="inline-link" href="https://instagram.com/lastapt_10k" target="_blank" rel="noopener">@lastapt_10k</a> 팔로우 확인 후 <b>정식 입주권</b>으로 확정됩니다.</p>
+
+      <div class="hero-counter">
+        <span class="count-big" id="occ-count">0</span>
+        <span class="count-total">/ 10,000 세대 입주 · <b id="pct-text">0.000%</b></span>
       </div>
+      <div class="progress-track hero-progress" role="progressbar" aria-valuemin="0" aria-valuemax="10000" aria-valuenow="0" id="progress-bar">
+        <div class="progress-fill" id="progress-fill"></div>
+      </div>
+
+      <form class="hero-lookup" id="hero-lookup-form" novalidate>
+        <label for="hero-handle">내 호수 찾기</label>
+        <input id="hero-handle" type="text" autocomplete="off" placeholder="@인스타그램 아이디" aria-label="내 호수 찾기 — 인스타그램 아이디" maxlength="31" />
+        <button type="submit" id="hero-lookup-btn">찾기</button>
+      </form>
+      <p class="hero-msg" id="hero-msg" role="status" hidden></p>
     </div>
     <div class="hero-art" aria-hidden="true">
       <div class="art-tower art-a"></div>
@@ -52,18 +62,60 @@
     </div>
   </section>
 
-  <section class="stats-card" aria-label="입주 현황">
-    <div class="stats-top">
-      <div>
-        <span class="count-big" id="occ-count">0</span>
-        <span class="count-total">/ 10,000 세대 입주</span>
+  <!-- ============ 입주 배치도 (첫 화면) ============ -->
+  <!-- 101F 관리소장실 — 호수표 바로 위 붉은 배너 -->
+  <button class="mystery-bar" id="mystery-btn" type="button">
+    <span class="mystery-left">
+      <span class="red-window" aria-hidden="true">101</span>
+      <span class="mystery-text">
+        <strong>⚠️ 101층 관리소장실 (0호) — 이미 점등됨</strong>
+        <span>입주자: ??? · 성문이 열리기 전부터 불이 켜져 있던 유일한 세대</span>
+      </span>
+    </span>
+    <span class="mystery-more" aria-hidden="true">보기 ›</span>
+  </button>
+
+  <section class="controls" aria-label="배치도 필터">
+    <div class="dong-strip" id="dong-strip" role="tablist" aria-label="동 선택"></div>
+    <div class="filter-row">
+      <div class="zone-tabs" role="tablist" aria-label="층 구간">
+        <button class="zone-btn active" data-zone="royal" type="button">👑 로열층 90~100F</button>
+        <button class="zone-btn" data-zone="mid" type="button">중층 50~89F</button>
+        <button class="zone-btn" data-zone="low" type="button">저층 1~49F</button>
       </div>
-      <div class="pct-wrap">
-        <span class="count-total" id="pct-text">0.00%</span>
+      <div class="search-wrap">
+        <input class="search-box" id="search-input" type="search" placeholder="호수 · 아이디 · 역할 검색 (번호 입력 후 Enter = 이동)" aria-label="호수, 아이디, 역할 검색" />
       </div>
     </div>
-    <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="10000" aria-valuenow="0" id="progress-bar">
-      <div class="progress-fill" id="progress-fill"></div>
+  </section>
+
+  <section class="tower-card" id="seatgrid" aria-label="입주 배치도">
+    <div class="tower-head">
+      <div>
+        <h2 class="tower-name" id="tower-title">A동 입주 배치도</h2>
+        <p class="tower-sub" id="tower-sub">90~100층 · 1~10호</p>
+      </div>
+      <div class="legend" aria-label="범례">
+        <span class="lg-item"><span class="lg-box empty"></span>빈집</span>
+        <span class="lg-item"><span class="lg-box pending"></span>임시</span>
+        <span class="lg-item"><span class="lg-box occ"></span>정식</span>
+        <span class="lg-item"><span class="lg-box royal"></span>로열</span>
+        <span class="lg-item"><span class="lg-box ghost"></span>101F</span>
+      </div>
+    </div>
+    <div class="tier-chip" id="tier-chip" hidden>
+      <span id="tier-chip-text">등급 보기</span>
+      <button type="button" id="tier-chip-clear" aria-label="등급 필터 해제">✕</button>
+    </div>
+    <div class="floors-wrap" id="floors-wrap"></div>
+    <p class="tower-foot">창문을 누르면 그 세대의 입주 신청서가 열립니다. <span id="zone-foot-count"></span></p>
+  </section>
+
+  <!-- ============ 입주 현황 ============ -->
+  <section class="stats-card" aria-label="입주 현황">
+    <div class="stats-top">
+      <span class="count-total">전체 <b>10,000</b>세대 기준 · 정식 입주 현황</span>
+      <span class="count-total">🏢 A~J동 100층 × 10호</span>
     </div>
     <div class="stats-grid">
       <div class="stat-pill">
@@ -169,8 +221,8 @@
   <!-- ============ 등급 카드 ============ -->
   <section class="grade-section" id="grades" aria-labelledby="grade-title">
     <div class="grade-head">
-      <h2 id="grade-title">세대 등급</h2>
-      <p>같은 10,000세대라도 층마다 다릅니다. 누르면 그 층 구역으로 바로 이동합니다. 좋은 자리는 먼저 온 사람 것.</p>
+      <h2 id="grade-title">세대 등급 · 층 구간</h2>
+      <p>같은 10,000세대라도 층마다 다릅니다. 카드는 <b>층 구간</b>이고, 실제 입주 등급(ROYAL / MIDDLE / BASE)은 카드 안에 표시됩니다. 누르면 그 층 구간으로 바로 이동합니다.</p>
     </div>
     <div class="grade-grid" id="grade-grid">
       <button class="grade-card royal" type="button" data-tier="royal" aria-pressed="false">
@@ -178,85 +230,40 @@
         <span class="gc-range">90~100F · 1,100세대</span>
         <span class="gc-stars" aria-label="별 5개">★★★★★</span>
         <span class="gc-occ" data-tier-occ="royal">0 / 1,100 입주</span>
+        <span class="gc-grade">입주 등급 ROYAL</span>
       </button>
       <button class="grade-card high" type="button" data-tier="high" aria-pressed="false">
         <span class="gc-top"><span class="gc-name">고층</span><span class="gc-badge">HIGH</span></span>
         <span class="gc-range">65~89F · 2,500세대</span>
         <span class="gc-stars" aria-label="별 4개">★★★★☆</span>
         <span class="gc-occ" data-tier-occ="high">0 / 2,500 입주</span>
+        <span class="gc-grade">입주 등급 MIDDLE</span>
       </button>
       <button class="grade-card mid" type="button" data-tier="mid" aria-pressed="false">
         <span class="gc-top"><span class="gc-name">중층</span><span class="gc-badge">MID</span></span>
         <span class="gc-range">35~64F · 3,000세대</span>
         <span class="gc-stars" aria-label="별 3개">★★★☆☆</span>
         <span class="gc-occ" data-tier-occ="mid">0 / 3,000 입주</span>
+        <span class="gc-grade">입주 등급 MIDDLE · BASE</span>
       </button>
       <button class="grade-card low" type="button" data-tier="low" aria-pressed="false">
         <span class="gc-top"><span class="gc-name">저층</span><span class="gc-badge">LOW</span></span>
         <span class="gc-range">1~34F · 3,400세대</span>
         <span class="gc-stars" aria-label="별 2개">★★☆☆☆</span>
         <span class="gc-occ" data-tier-occ="low">0 / 3,400 입주</span>
+        <span class="gc-grade">입주 등급 BASE</span>
       </button>
     </div>
   </section>
 
-  <!-- 101F 관리소장실 — 호수표 바로 위 붉은 배너 -->
-  <button class="mystery-bar" id="mystery-btn" type="button">
-    <span class="mystery-left">
-      <span class="red-window" aria-hidden="true">101</span>
-      <span class="mystery-text">
-        <strong>⚠️ 101층 관리소장실 (0호) — 이미 점등됨</strong>
-        <span>입주자: ??? · 성문이 열리기 전부터 불이 켜져 있던 유일한 세대</span>
-      </span>
-    </span>
-    <span class="mystery-more" aria-hidden="true">보기 ›</span>
-  </button>
-
-  <section class="controls" aria-label="배치도 필터">
-    <div class="dong-strip" id="dong-strip" role="tablist" aria-label="동 선택"></div>
-    <div class="filter-row">
-      <div class="zone-tabs" role="tablist" aria-label="층 구간">
-        <button class="zone-btn active" data-zone="royal" type="button">👑 로열층 90~100F</button>
-        <button class="zone-btn" data-zone="mid" type="button">중층 50~89F</button>
-        <button class="zone-btn" data-zone="low" type="button">저층 1~49F</button>
-      </div>
-      <div class="search-wrap">
-        <input class="search-box" id="search-input" type="search" placeholder="호수 · 아이디 · 역할 검색" aria-label="호수, 아이디, 역할 검색" />
-      </div>
+  <!-- ============ 입주 확정 명단 ============ -->
+  <section class="feed-card" id="feed" aria-label="입주 확정 명단">
+    <div class="feed-title">
+      <h2>🔑 입주 확정 명단</h2>
+      <span class="feed-cnt" id="feed-cnt">0세대</span>
     </div>
+    <div class="feed-list" id="feed-list"></div>
   </section>
-
-  <div class="main-grid">
-    <section class="tower-card" aria-label="입주 배치도">
-      <div class="tower-head">
-        <div>
-          <h2 class="tower-name" id="tower-title">A동 입주 배치도</h2>
-          <p class="tower-sub" id="tower-sub">90~100층 · 1~10호</p>
-        </div>
-        <div class="legend" aria-label="범례">
-          <span class="lg-item"><span class="lg-box empty"></span>빈집</span>
-          <span class="lg-item"><span class="lg-box pending"></span>임시</span>
-          <span class="lg-item"><span class="lg-box occ"></span>정식</span>
-          <span class="lg-item"><span class="lg-box royal"></span>로열</span>
-          <span class="lg-item"><span class="lg-box ghost"></span>101F</span>
-        </div>
-      </div>
-      <div class="tier-chip" id="tier-chip" hidden>
-        <span id="tier-chip-text">등급 보기</span>
-        <button type="button" id="tier-chip-clear" aria-label="등급 필터 해제">✕</button>
-      </div>
-      <div class="floors-wrap" id="floors-wrap"></div>
-      <p class="tower-foot">창문을 누르면 그 세대의 입주 신청서가 열립니다. <span id="zone-foot-count"></span></p>
-    </section>
-
-    <section class="feed-card" aria-label="입주 확정 명단">
-      <div class="feed-title">
-        <h2>🔑 입주 확정 명단</h2>
-        <span class="feed-cnt" id="feed-cnt">0세대</span>
-      </div>
-      <div class="feed-list" id="feed-list"></div>
-    </section>
-  </div>
 
   <!-- ============ 역할 명단 · 입주 수칙 ============ -->
   <section class="role-section" id="role-section" aria-labelledby="role-title">
@@ -286,7 +293,7 @@
   <section class="notice-card">
     <h2>입주 안내</h2>
     <ol>
-      <li><b>빈 호수 선택</b> — 동·층·호수를 고르면 등급(로열/고층/중층/저층)이 정해집니다.</li>
+      <li><b>빈 호수 선택</b> — 동·층·호수를 고르면 등급(로열 90~100F / 중층 50~89F / 저층 1~49F)이 정해집니다.</li>
       <li><b>임시 입주권 발급</b> — 인스타그램 아이디와 아파트에서 맡을 역할을 적으면 바로 카드 PNG가 나옵니다.</li>
       <li><b>팔로우 확인 → 정식 입주권</b> — <a class="inline-link" href="https://instagram.com/lastapt_10k" target="_blank" rel="noopener">@lastapt_10k</a>를 팔로우하면 운영자가 확인 후 정식 입주권으로 확정합니다.</li>
       <li><b>조회·재발급</b> — 아이디로 언제든 정식 입주권 카드를 다시 저장할 수 있습니다. 언팔로우 시 회수됩니다.</li>

@@ -193,6 +193,25 @@ def run_flow(pw, base, backend):
     cells = page.locator('.floor-row').first.locator('.unit').count()
     check('[%s] 한 층 10호 렌더' % backend, cells == 10, cells)
 
+    # 첫 화면(스크롤 없이)에서 배치도 호수를 누를 수 있어야 한다
+    first = page.evaluate("""() => {
+        const hero = document.querySelector('.hero').getBoundingClientRect();
+        const card = document.querySelector('#seatgrid').getBoundingClientRect();
+        const cell = document.querySelector('.floor-row .unit').getBoundingClientRect();
+        return {heroH: hero.height, cardTop: card.top, cellTop: cell.top,
+                cellBottom: cell.bottom, vh: window.innerHeight};
+    }""")
+    check('[%s] 히어로가 짧다 (첫 화면 확보)' % backend, first['heroH'] < 340, first['heroH'])
+    check('[%s] 첫 화면에 배치도 호수 노출' % backend, first['cellTop'] < first['vh'] * 0.92,
+          'cellTop=%d vh=%d' % (first['cellTop'], first['vh']))
+    order = page.evaluate("""() => ['.hero', '.mystery-bar', '#seatgrid', '.apm-card', '#milestones',
+        '#grades', '#feed', '#role-section'].map(s => {
+            const el = document.querySelector(s);
+            return el ? Math.round(el.getBoundingClientRect().top + window.scrollY) : -1;
+        })""")
+    check('[%s] 섹션 순서 (히어로→배치도→지도→마일스톤→등급→명단→역할)' % backend,
+          order == sorted(order) and -1 not in order, order)
+
     # 구간 전환 / 101F 미스터리
     page.click('.zone-btn[data-zone="mid"]')
     check('[%s] 중층 40개 층 렌더' % backend, page.locator('.floor-row').count() == 40,
@@ -352,6 +371,20 @@ def run_flow(pw, base, backend):
     check('[%s] 정식 카드 PNG 재발급' % backend, s2 is not None and s2['w'] == 1080, s2)
     shot(page, 'card-confirmed-%s' % backend)
     page.click('#card-modal .icon-btn')
+
+    # ---- 6-1. 히어로 '내 호수 찾기' ----
+    page.fill('#hero-handle', HANDLE)
+    page.click('#hero-lookup-btn')
+    page.wait_for_selector('#hero-msg:not([hidden])', timeout=10000)
+    check('[%s] 히어로 내 호수 찾기' % backend, 'A동 100층 1호' in page.inner_text('#hero-msg'),
+          page.inner_text('#hero-msg'))
+    check('[%s] 내 호수로 배치도 이동' % backend, 'A동' in page.inner_text('#tower-title'), page.inner_text('#tower-title'))
+    page.fill('#hero-handle', '@no_such_handle_zz')
+    page.click('#hero-lookup-btn')
+    page.wait_for_function("() => { const m = document.getElementById('hero-msg'); return m && !m.hidden && m.textContent.indexOf('없') !== -1; }", timeout=10000)
+    check('[%s] 히어로 없는 아이디 안내' % backend, '없' in page.inner_text('#hero-msg'), page.inner_text('#hero-msg'))
+    page.fill('#search-input', '')
+    page.wait_for_timeout(200)
 
     # ---- 7. 업그레이드 UI (3D 지도 · 마일스톤 · 등급 · 역할 · 안내 봇) ----
     run_upgrade_ui(page, backend)
@@ -571,7 +604,13 @@ def run_desktop(pw, base, backend):
         page,
         ['.topbar', '.hero', '.stats-card', '.apm-card', '.ms-section', '.grade-section', '.mystery-bar',
          '.controls', '.tower-card', '.feed-card', '#role-section', '.notice-card', '.site-footer'],
-        '[%s] PC index' % backend, expect_side_by_side=('.tower-card', '.feed-card'))
+        '[%s] PC index' % backend)
+    stacked = page.evaluate("""() => {
+        const t = document.querySelector('.tower-card').getBoundingClientRect();
+        const f = document.querySelector('.feed-card').getBoundingClientRect();
+        return f.top >= t.bottom - 2;
+    }""")
+    check('[%s] PC 명단은 배치도 아래 전체 폭' % backend, stacked)
     # 새 섹션도 배치도 셀처럼 카드 밖으로 넘치지 않아야 한다
     inside = page.evaluate("""() => {
         const card = document.querySelector('.apm-card').getBoundingClientRect();
