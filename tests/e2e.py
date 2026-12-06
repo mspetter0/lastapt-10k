@@ -353,7 +353,10 @@ def run_flow(pw, base, backend):
     shot(page, 'card-confirmed-%s' % backend)
     page.click('#card-modal .icon-btn')
 
-    # ---- 7. 회수 ----
+    # ---- 7. 업그레이드 UI (3D 지도 · 마일스톤 · 등급 · 역할 · 안내 봇) ----
+    run_upgrade_ui(page, backend)
+
+    # ---- 8. 회수 ----
     open_admin(page, base, backend)
     page.wait_for_selector('#dash-view:not([hidden])')
     page.click('[data-tab="CONFIRMED"]')
@@ -414,10 +417,136 @@ def run_flow(pw, base, backend):
     browser.close()
 
 
+def run_upgrade_ui(page, backend):
+    """새 UI — 3D 단지 지도 / 마일스톤 / 등급 카드 / 역할 집계 / 안내 봇"""
+    print('\n--- [%s] 업그레이드 UI ---' % backend)
+    tag = '[%s] ' % backend
+
+    # 1) 3D 지도 캔버스 렌더
+    page.wait_for_selector('#apt-canvas')
+    canvas_len = page.evaluate("() => document.getElementById('apt-canvas').toDataURL('image/png').length")
+    check(tag + '3D 지도 캔버스 렌더', canvas_len > 20000, canvas_len)
+    view = page.evaluate('() => APTMap.getView()')
+    check(tag + '3D 지도에 A~J 10개 동', len(view.get('dongs') or []) == 10, view.get('dongs'))
+
+    # 2) 전체 보기 / 101F 관리소장실
+    page.click('#apm-101')
+    page.wait_for_function('() => APTMap.getView().mystery === true', timeout=5000)
+    check(tag + '101F 관리소장실 빨간 점 강조', page.evaluate('() => APTMap.getView().mystery') is True)
+    check(tag + '관리소장실 버튼 눌림 표시', page.get_attribute('#apm-101', 'aria-pressed') == 'true',
+          page.get_attribute('#apm-101', 'aria-pressed'))
+    page.click('#apm-all')
+    page.wait_for_function('() => APTMap.getView().mystery === false', timeout=5000)
+    check(tag + '전체 보기로 초기화', page.evaluate('() => APTMap.getView().mystery') is False)
+
+    # 3) 드래그 회전
+    yaw0 = page.evaluate('() => APTMap.getView().yaw')
+    box = page.locator('#apt-canvas').bounding_box()
+    page.mouse.move(box['x'] + box['width'] * 0.5, box['y'] + box['height'] * 0.5)
+    page.mouse.down()
+    for k in range(1, 9):
+        page.mouse.move(box['x'] + box['width'] * 0.5 + k * 16, box['y'] + box['height'] * 0.5)
+    page.mouse.up()
+    time.sleep(0.4)
+    yaw1 = page.evaluate('() => APTMap.getView().yaw')
+    check(tag + '드래그로 3D 회전', abs(yaw1 - yaw0) > 0.3, '%.2f → %.2f' % (yaw0, yaw1))
+
+    # 4) 호수 검색 → 하이라이트 + 이동
+    page.fill('#apm-search', 'F100-4')
+    page.click('#apm-search-btn')
+    page.wait_for_function("() => APTMap.getView().focus === 'F-100-4'", timeout=5000)
+    check(tag + '지도 호수 검색 F100-4', page.evaluate('() => APTMap.getView().focus') == 'F-100-4',
+          page.evaluate('() => APTMap.getView().focus'))
+    check(tag + '검색한 동 배치도로 이동', 'F동' in page.inner_text('#tower-title'), page.inner_text('#tower-title'))
+    check(tag + '검색 결과 안내 문구', 'F동 100층 4호' in page.inner_text('#apm-msg'), page.inner_text('#apm-msg'))
+
+    page.fill('#apm-search', 'zz-999')
+    page.click('#apm-search-btn')
+    page.wait_for_timeout(200)
+    check(tag + '잘못된 호수 입력 안내', '형식' in page.inner_text('#apm-msg'), page.inner_text('#apm-msg'))
+
+    # 5) 등급 카드 → 해당 층 구역 강조
+    page.click('.grade-card[data-tier="high"]')
+    page.wait_for_function("() => document.querySelectorAll('.floor-row').length === 100", timeout=8000)
+    rows = page.locator('.floor-row').count()
+    dim = page.locator('.floor-row.tier-dim').count()
+    check(tag + '등급 카드 클릭 시 전체 층 보기', rows == 100, rows)
+    check(tag + 'HIGH 65~89F 25개 층 강조', rows - dim == 25, 'on=%d dim=%d' % (rows - dim, dim))
+    check(tag + '등급 칩 표시', 'HIGH' in page.inner_text('#tier-chip-text'), page.inner_text('#tier-chip-text'))
+    check(tag + '등급 카드 선택 상태', page.get_attribute('.grade-card[data-tier="high"]', 'aria-pressed') == 'true')
+    page.click('#tier-chip-clear')
+    page.wait_for_function("() => document.querySelectorAll('.floor-row').length === 11", timeout=8000)
+    check(tag + '등급 보기 해제 시 로열층 복귀', page.locator('.floor-row').count() == 11,
+          page.locator('.floor-row').count())
+
+    # 6) 마일스톤
+    cards = page.locator('.ms-card').count()
+    check(tag + '마일스톤 3단계 카드', cards == 3, cards)
+    goals = page.eval_on_selector_all('.ms-card', 'els => els.map(e => e.dataset.goal)')
+    check(tag + '1,000 / 5,000 / 10,000 목표', goals == ['1000', '5000', '10000'], goals)
+    check(tag + '미달성 마일스톤 잠금 표시', page.locator('.ms-card.locked').count() == 3,
+          page.locator('.ms-card.locked').count())
+    check(tag + '마일스톤 게이지 수치', '1 / 1,000' in page.inner_text('.ms-card[data-goal="1000"]'),
+          page.inner_text('.ms-card[data-goal="1000"]').replace('\n', ' | '))
+    fill_w = page.evaluate("() => document.querySelector('.ms-card[data-goal=\"1000\"] .ms-fill').style.width")
+    check(tag + '마일스톤 게이지 채워짐', fill_w not in ('', '0%'), fill_w)
+
+    # 7) 역할 자동 분류
+    kinds = page.evaluate("() => [LastAptRoles.classify('옥상 삼겹살집 사장'), LastAptRoles.classify('간호사'),"
+                         " LastAptRoles.classify('프로게이머'), LastAptRoles.classify('대통령'),"
+                         " LastAptRoles.classify('??? 미지의 존재')]")
+    check(tag + '역할 키워드 분류', kinds == ['food', 'medical', 'sport', 'command', 'mystery'], kinds)
+    agg = page.evaluate("() => LastAptRoles.aggregate([{role:'옥상 삼겹살집 사장',status:'CONFIRMED'},"
+                        " {role:'옥상 삼겹살집 사장',status:'PENDING'},{role:'간호사',status:'CONFIRMED'}], 5)")
+    top = agg['categories'][0]
+    check(tag + '역할 집계(동일 역할 묶음)', agg['total'] == 3 and top['count'] == 2, agg['categories'][0]['name'] + ' ' + str(top['count']))
+    check(tag + '역할 명단 탭 렌더', '음식' in page.inner_text('#role-cats'), page.inner_text('#role-sum'))
+    page.click('.role-cat-head')
+    page.wait_for_timeout(200)
+    check(tag + '역할 분류 접기/펼치기', 'open' in (page.locator('.role-cat').first.get_attribute('class') or ''),
+          page.locator('.role-cat').first.get_attribute('class'))
+    page.click('[data-rtab="rules"]')
+    page.wait_for_timeout(150)
+    check(tag + '입주 수칙 탭', page.is_visible('#role-panel-rules') and not page.is_visible('#role-panel-roles'))
+    page.click('[data-rtab="roles"]')
+    page.wait_for_timeout(150)
+
+    # 8) 안내 봇
+    check(tag + '안내 봇 표시', page.is_visible('#bot-btn'))
+    page.click('#bot-btn')
+    page.wait_for_selector('#bot-panel:not([hidden])', timeout=5000)
+    check(tag + '봇 패널 열기', page.is_visible('#bot-form'))
+    page.fill('#bot-handle', HANDLE)
+    page.click('#bot-submit')
+    page.wait_for_selector('#bot-result .br-unit', timeout=8000)
+    check(tag + '봇이 내 호수로 안내', 'A동 100층 1호' in page.inner_text('#bot-result'),
+          page.inner_text('#bot-result').replace('\n', ' | '))
+    page.wait_for_function("() => APTMap.getView().focus === 'A-100-1'", timeout=5000)
+    check(tag + '봇 안내 후 지도 하이라이트', page.evaluate('() => APTMap.getView().focus') == 'A-100-1')
+    check(tag + '봇 안내 후 배치도 이동', 'A동' in page.inner_text('#tower-title'), page.inner_text('#tower-title'))
+    page.fill('#bot-handle', '@no_such_user_zz')
+    page.click('#bot-submit')
+    page.wait_for_selector('#bot-result .br-err', timeout=8000)
+    check(tag + '봇 — 없는 아이디 안내', '없' in page.inner_text('#bot-result'),
+          page.inner_text('#bot-result').replace('\n', ' | '))
+    page.click('#bot-close')
+
+    # 9) 기존 중복 신청 안내가 새 UI 이후에도 유지
+    page.fill('#search-input', '')
+    page.wait_for_timeout(250)
+    apply_unit(page, 5, HANDLE, '중복 확인')
+    page.wait_for_selector('#apply-error:not([hidden])', timeout=10000)
+    dup = page.inner_text('#apply-error')
+    check(tag + '새 UI 이후에도 중복 안내 유지', 'A동 100층 1호' in dup and page.is_visible('#btn-show-mine'),
+          dup.replace('\n', ' | '))
+    page.click('#apply-modal .icon-btn')
+
+
 def await_layout_index(page, base, backend, label, dong):
     data = check_layout(
         page,
-        ['.topbar', '.hero', '.stats-card', '.mystery-bar', '.controls', '.tower-card', '.feed-card', '.notice-card', '.site-footer'],
+        ['.topbar', '.hero', '.stats-card', '.apm-card', '.ms-section', '.grade-section', '.mystery-bar',
+         '.controls', '.tower-card', '.feed-card', '#role-section', '.notice-card', '.site-footer'],
         '[%s] %s index' % (backend, label))
     # 배치도 셀이 카드 밖으로 넘치지 않는지
     inside = page.evaluate("""() => {
@@ -440,8 +569,19 @@ def run_desktop(pw, base, backend):
     open_index(page, base, backend)
     check_layout(
         page,
-        ['.topbar', '.hero', '.stats-card', '.mystery-bar', '.controls', '.tower-card', '.feed-card', '.notice-card', '.site-footer'],
+        ['.topbar', '.hero', '.stats-card', '.apm-card', '.ms-section', '.grade-section', '.mystery-bar',
+         '.controls', '.tower-card', '.feed-card', '#role-section', '.notice-card', '.site-footer'],
         '[%s] PC index' % backend, expect_side_by_side=('.tower-card', '.feed-card'))
+    # 새 섹션도 배치도 셀처럼 카드 밖으로 넘치지 않아야 한다
+    inside = page.evaluate("""() => {
+        const card = document.querySelector('.apm-card').getBoundingClientRect();
+        const canvas = document.querySelector('#apt-canvas').getBoundingClientRect();
+        const ms = [...document.querySelectorAll('.ms-card')].map(el => el.getBoundingClientRect());
+        const gc = [...document.querySelectorAll('.grade-card')].map(el => el.getBoundingClientRect());
+        return canvas.right <= card.right + 1 && canvas.left >= card.left - 1 &&
+               ms.every(r => r.right <= card.right + 1200) && gc.every(r => r.width > 60);
+    }""")
+    check('[%s] PC 지도·카드 넘침 없음' % backend, inside)
     shot(page, 'desktop-index-%s' % backend)
 
     open_admin(page, base, backend)

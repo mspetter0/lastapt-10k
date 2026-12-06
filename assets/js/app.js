@@ -8,20 +8,32 @@
   var TOTAL = DB.TOTAL_UNITS;
   var ROYAL_CAPACITY = DONGS.length * 11 * DB.UNITS_PER_FLOOR; // 90~100F · 1,100세대
 
+  /* ---------------- 등급(티어) 정의 ---------------- */
+  var TIERS = {
+    royal: { key: 'royal', name: '로열층', en: 'ROYAL', top: 100, bottom: 90, stars: 5, cap: 11 * 10 * DONGS.length },
+    high:  { key: 'high', name: '고층', en: 'HIGH', top: 89, bottom: 65, stars: 4, cap: 25 * 10 * DONGS.length },
+    mid:   { key: 'mid', name: '중층', en: 'MID', top: 64, bottom: 35, stars: 3, cap: 30 * 10 * DONGS.length },
+    low:   { key: 'low', name: '저층', en: 'LOW', top: 34, bottom: 1, stars: 2, cap: 34 * 10 * DONGS.length }
+  };
+
   var state = {
     units: {},          // unit_code -> record (PENDING / CONFIRMED)
     dong: 'A',
     zone: 'royal',
+    tier: null,         // 등급 보기 (royal|high|mid|low)
     q: '',
+    hl: '',             // 강조할 unit_code
     selected: null,     // {dong, floor, unit}
     mode: 'apply',      // apply | view | mystery
     cardData: null,
     loading: true,
-    lastSignature: ''
+    lastSignature: '',
+    openCats: {}        // 역할 분류 접기/펼치기 상태
   };
 
   var $ = function (id) { return document.getElementById(id); };
   var applyErrorToken = 0; // 중복 안내 비동기 경합 방지용 토큰
+  var hlTimer = null;
 
   /* ---------------- 유틸 ---------------- */
   var toastTimer = null;
@@ -44,6 +56,10 @@
     if (zone === 'mid') return [89, 50];
     if (zone === 'low') return [49, 1];
     return [100, 1];
+  }
+  function tierRange(t) {
+    var tier = TIERS[t];
+    return tier ? [tier.top, tier.bottom] : null;
   }
   function openModal(id) {
     var el = $(id);
@@ -71,7 +87,7 @@
   function refresh(options) {
     var silent = options && options.silent;
     return DB.listUnits().then(function (list) {
-      var sig = JSON.stringify(list.map(function (u) { return [u.unit_code, u.status, u.resident_no, u.handle]; }).sort());
+      var sig = JSON.stringify(list.map(function (u) { return [u.unit_code, u.status, u.resident_no, u.handle, u.role]; }).sort());
       setUnits(list);
       state.loading = false;
       if (!silent || sig !== state.lastSignature) {
@@ -95,6 +111,10 @@
       else if (u.status === 'PENDING') pending.push(u);
     });
     return { confirmed: confirmed, pending: pending };
+  }
+
+  function unitList() {
+    return Object.keys(state.units).map(function (k) { return state.units[k]; });
   }
 
   /* ---------------- 렌더 ---------------- */
@@ -124,6 +144,11 @@
     renderDongs();
     renderTower();
     renderFeed();
+    renderMilestones(occ);
+    renderGrades(confirmed);
+    renderRoles();
+    renderMapStats(confirmed.length, pending.length);
+    syncMap();
   }
 
   function renderDongs() {
@@ -145,25 +170,46 @@
     });
     var allPills = document.querySelectorAll('.zone-btn');
     Array.prototype.forEach.call(allPills, function (b) {
-      b.classList.toggle('active', b.getAttribute('data-zone') === state.zone);
+      b.classList.toggle('active', !state.tier && b.getAttribute('data-zone') === state.zone);
+    });
+    renderTierChip();
+  }
+
+  function renderTierChip() {
+    var chip = $('tier-chip');
+    if (!chip) return;
+    var tier = state.tier ? TIERS[state.tier] : null;
+    chip.hidden = !tier;
+    if (tier) {
+      $('tier-chip-text').textContent = '등급 보기 · ' + tier.en + ' ' + tier.name + ' ' + tier.bottom + '~' + tier.top + 'F';
+    }
+    Array.prototype.forEach.call(document.querySelectorAll('.grade-card'), function (card) {
+      card.setAttribute('aria-pressed', tier && card.getAttribute('data-tier') === tier.key ? 'true' : 'false');
     });
   }
 
   function renderTower() {
     var wrap = $('floors-wrap');
     wrap.innerHTML = '';
-    var zone = state.q ? 'all' : state.zone;
+    var tier = state.tier ? TIERS[state.tier] : null;
+    var zone = (state.q || tier) ? 'all' : state.zone;
     var range = zoneRange(zone);
     var q = state.q.trim().toLowerCase();
     var shown = 0, filledInView = 0;
 
     $('tower-title').textContent = state.dong + '동 입주 배치도';
-    $('tower-sub').textContent = (zone === 'all' ? '1~100층' : range[1] + '~' + range[0] + '층') + ' · 1~10호';
+    if (tier) {
+      $('tower-sub').textContent = tier.en + ' · ' + tier.bottom + '~' + tier.top + 'F 강조 · 전체 층';
+    } else {
+      $('tower-sub').textContent = (zone === 'all' ? '1~100층' : range[1] + '~' + range[0] + '층') + ' · 1~10호';
+    }
 
     var frag = document.createDocumentFragment();
     for (var f = range[0]; f >= range[1]; f--) {
       var row = document.createElement('div');
       row.className = 'floor-row';
+      row.setAttribute('data-floor', String(f));
+      if (tier && (f > tier.top || f < tier.bottom)) row.className += ' tier-dim';
 
       var lbl = document.createElement('div');
       lbl.className = 'floor-num' + (f >= 90 ? ' royal' : '');
@@ -187,8 +233,10 @@
             (rec && ((rec.handle || '').toLowerCase().indexOf(q) !== -1 || (rec.role || '').toLowerCase().indexOf(q) !== -1));
           if (!hit) cls += ' dim';
         }
+        if (state.hl === code) cls += ' hl';
 
         cell.className = cls;
+        cell.setAttribute('data-code', code);
         cell.textContent = rec ? (rec.status === 'CONFIRMED' ? '●' : '◌') : String(h);
         cell.title = DB.unitText(state.dong, f, h) + (rec ? ' · ' + (rec.status === 'CONFIRMED' ? '정식 입주 ' : '임시 대기 ') + rec.handle : ' · 빈 세대');
         cell.setAttribute('aria-label', cell.title);
@@ -203,6 +251,19 @@
     }
     wrap.appendChild(frag);
     $('zone-foot-count').textContent = '현재 구간 ' + shown.toLocaleString() + '세대 중 ' + filledInView.toLocaleString() + '세대 신청/입주.';
+
+    if (tier) scrollGridToFloor(tier.top);
+  }
+
+  function scrollGridToFloor(floor) {
+    var wrap = $('floors-wrap');
+    if (!wrap) return;
+    var row = wrap.querySelector('.floor-row[data-floor="' + floor + '"]');
+    if (!row) return;
+    var wRect = wrap.getBoundingClientRect();
+    var rRect = row.getBoundingClientRect();
+    var delta = rRect.top - wRect.top - Math.max(0, (wrap.clientHeight - rRect.height) / 2) + 6;
+    wrap.scrollTop = Math.max(0, wrap.scrollTop + delta);
   }
 
   function renderFeed() {
@@ -239,6 +300,390 @@
       feed.appendChild(item);
     });
   }
+
+  /* ---------------- 마일스톤 ---------------- */
+  function renderMilestones(occ) {
+    var cards = document.querySelectorAll('.ms-card');
+    Array.prototype.forEach.call(cards, function (card) {
+      var goal = parseInt(card.getAttribute('data-goal'), 10);
+      var pct = Math.min(100, (occ / goal) * 100);
+      var fill = card.querySelector('.ms-fill');
+      if (fill) fill.style.width = pct + '%';
+      var cntEl = card.querySelector('.ms-count');
+      if (cntEl) cntEl.textContent = occ.toLocaleString() + ' / ' + goal.toLocaleString();
+      var unlocked = occ >= goal;
+      card.classList.toggle('locked', !unlocked);
+      card.classList.toggle('unlocked', unlocked);
+      var lock = card.querySelector('.ms-lock');
+      if (lock) lock.textContent = unlocked ? '🔓 OPEN' : '🔒 LOCKED';
+      var desc = card.querySelector('.ms-desc');
+      if (desc) {
+        var text = unlocked ? desc.getAttribute('data-open') : desc.getAttribute('data-locked');
+        if (desc.textContent !== text) desc.textContent = text;
+      }
+      card.setAttribute('data-state', unlocked ? 'open' : 'locked');
+    });
+  }
+
+  /* ---------------- 등급 카드 ---------------- */
+  function renderGrades(confirmed) {
+    Object.keys(TIERS).forEach(function (key) {
+      var tier = TIERS[key];
+      var n = (confirmed || []).filter(function (u) {
+        return u.floor <= tier.top && u.floor >= tier.bottom;
+      }).length;
+      var el = document.querySelector('[data-tier-occ="' + key + '"]');
+      if (el) el.textContent = n.toLocaleString() + ' / ' + tier.cap.toLocaleString() + ' 입주';
+    });
+    renderTierChip();
+  }
+
+  function setTier(key) {
+    if (state.tier === key) { state.tier = null; }
+    else { state.tier = key; state.q = ''; $('search-input').value = ''; }
+    renderDongs();
+    renderTower();
+    renderTierChip();
+    if (state.tier) {
+      var card = $('floors-wrap');
+      if (card) {
+        var y = card.getBoundingClientRect().top + window.pageYOffset - 80;
+        try { window.scrollTo({ top: y, behavior: 'smooth' }); } catch (e) { window.scrollTo(0, y); }
+      }
+    }
+  }
+
+  Array.prototype.forEach.call(document.querySelectorAll('.grade-card'), function (card) {
+    card.addEventListener('click', function () { setTier(card.getAttribute('data-tier')); });
+  });
+  var tierClear = $('tier-chip-clear');
+  if (tierClear) tierClear.addEventListener('click', function () { state.tier = null; renderDongs(); renderTower(); renderTierChip(); });
+
+  /* ---------------- 역할 명단 ---------------- */
+  function renderRoles() {
+    var host = $('role-cats');
+    var sumEl = $('role-sum');
+    if (!host || !window.LastAptRoles) return;
+    var agg = window.LastAptRoles.aggregate(unitList(), 10);
+    if (sumEl) {
+      if (!agg.total) {
+        sumEl.innerHTML = '아직 등록된 역할이 없습니다. 첫 세대의 역할이 여기에 분류됩니다.';
+      } else {
+        sumEl.innerHTML = '역할 <b>' + agg.roleKinds.toLocaleString() + '</b>가지 · <b>' +
+          agg.categories.filter(function (c) { return c.count > 0; }).length + '</b>개 분류 · <b>' +
+          agg.total.toLocaleString() + '</b>명';
+      }
+    }
+    host.innerHTML = '';
+    var visible = agg.categories.filter(function (c) { return c.count > 0; });
+    if (!visible.length) {
+      var empty = document.createElement('p');
+      empty.className = 'role-empty';
+      empty.textContent = '입주자가 생기면 역할이 자동으로 분류됩니다.';
+      host.appendChild(empty);
+      return;
+    }
+    visible.forEach(function (cat) {
+      var wrap = document.createElement('div');
+      wrap.className = 'role-cat' + (state.openCats[cat.key] ? ' open' : '');
+      wrap.setAttribute('data-cat', cat.key);
+
+      var head = document.createElement('button');
+      head.type = 'button';
+      head.className = 'role-cat-head';
+      head.setAttribute('aria-expanded', state.openCats[cat.key] ? 'true' : 'false');
+      head.innerHTML = '<span class="rc-name">' + esc(cat.name) + '</span>' +
+        '<span class="rc-count">' + cat.count.toLocaleString() + '</span>' +
+        '<span class="rc-caret" aria-hidden="true">▾</span>';
+
+      var body = document.createElement('div');
+      body.className = 'role-cat-body';
+      body.hidden = !state.openCats[cat.key];
+      cat.roles.forEach(function (r) {
+        var pill = document.createElement('span');
+        pill.className = 'role-pill';
+        pill.innerHTML = esc(r.role) + '<b>' + r.count + '</b>';
+        body.appendChild(pill);
+      });
+      if (cat.moreRoles) {
+        var more = document.createElement('span');
+        more.className = 'role-pill';
+        more.textContent = '+' + cat.moreRoles + '개 역할';
+        body.appendChild(more);
+      }
+
+      head.addEventListener('click', function () {
+        var open = !state.openCats[cat.key];
+        state.openCats[cat.key] = open;
+        wrap.classList.toggle('open', open);
+        head.setAttribute('aria-expanded', open ? 'true' : 'false');
+        body.hidden = !open;
+      });
+
+      wrap.appendChild(head);
+      wrap.appendChild(body);
+      host.appendChild(wrap);
+    });
+  }
+
+  Array.prototype.forEach.call(document.querySelectorAll('.role-tab'), function (tab) {
+    tab.addEventListener('click', function () {
+      var key = tab.getAttribute('data-rtab');
+      Array.prototype.forEach.call(document.querySelectorAll('.role-tab'), function (t) {
+        var on = t === tab;
+        t.classList.toggle('active', on);
+        t.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
+      var roles = $('role-panel-roles'), rules = $('role-panel-rules');
+      if (roles) roles.hidden = key !== 'roles';
+      if (rules) rules.hidden = key !== 'rules';
+    });
+  });
+
+  /* ---------------- 3D 지도 ---------------- */
+  function renderMapStats(conf, pend) {
+    if ($('apm-conf')) $('apm-conf').textContent = conf.toLocaleString();
+    if ($('apm-pend')) $('apm-pend').textContent = pend.toLocaleString();
+  }
+
+  function syncMap() {
+    if (!window.APTMap) return;
+    try {
+      window.APTMap.setUnits(state.units);
+    } catch (e) { /* 지도 미지원 환경 무시 */ }
+  }
+
+  function initMap() {
+    var canvas = $('apt-canvas');
+    if (!canvas || !window.APTMap) return;
+    try {
+      window.APTMap.init({
+        canvas: canvas,
+        onPickDong: function (dong) {
+          state.dong = dong;
+          state.tier = null;
+          renderDongs();
+          renderTower();
+          toast(dong + '동 배치도로 이동했습니다.');
+          var grid = document.querySelector('.tower-card');
+          if (grid) {
+            var y = grid.getBoundingClientRect().top + window.pageYOffset - 70;
+            try { window.scrollTo({ top: y, behavior: 'smooth' }); } catch (e) { window.scrollTo(0, y); }
+          }
+        }
+      });
+      syncMap();
+    } catch (e) { /* 캔버스 미지원 */ }
+  }
+
+  // 지도 버튼
+  var apmAll = $('apm-all');
+  if (apmAll) apmAll.addEventListener('click', function () {
+    if (window.APTMap) window.APTMap.reset();
+    var btn101 = $('apm-101');
+    if (btn101) btn101.setAttribute('aria-pressed', 'false');
+    apmAll.setAttribute('aria-pressed', 'true');
+    apmMessage('단지 전체를 내려다봅니다.', false);
+  });
+  var apm101 = $('apm-101');
+  if (apm101) apm101.addEventListener('click', function () {
+    var on = apm101.getAttribute('aria-pressed') !== 'true';
+    if (window.APTMap) window.APTMap.setMystery(on);
+    apm101.setAttribute('aria-pressed', on ? 'true' : 'false');
+    if (apmAll) apmAll.setAttribute('aria-pressed', 'false');
+    apmMessage(on ? '101층 관리소장실 — 0호. 맨 위 빨간 점이 그 세대입니다.' : '표시를 껐습니다.', !on);
+  });
+
+  var apmMsgTimer = null;
+  function apmMessage(text, isErr) {
+    var el = $('apm-msg');
+    if (!el) return;
+    el.textContent = text || '';
+    el.hidden = !text;
+    el.classList.toggle('ok', !!text && !isErr);
+    clearTimeout(apmMsgTimer);
+    if (text) apmMsgTimer = setTimeout(function () { el.hidden = true; }, 5200);
+  }
+
+  function parseUnitQuery(raw) {
+    var s = String(raw == null ? '' : raw).toUpperCase().replace(/[\s]/g, '').replace(/호|층|동|세대/g, '');
+    var m = s.match(/^([A-J])?[-.]?(\d{1,3})[-.]?(\d{1,2})$/);
+    if (!m) return null;
+    var floor = parseInt(m[2], 10);
+    var unit = parseInt(m[3], 10);
+    if (!(floor >= 1 && floor <= DB.FLOORS)) return null;
+    if (!(unit >= 1 && unit <= DB.UNITS_PER_FLOOR)) return null;
+    return { dong: m[1] || '', floor: floor, unit: unit };
+  }
+
+  function guideToUnit(code, record) {
+    var parts = code.split('-');
+    var dong = parts[0], floor = parseInt(parts[1], 10);
+    state.q = '';
+    if ($('search-input')) $('search-input').value = '';
+    state.dong = dong;
+    state.tier = null;
+    state.zone = floor >= 90 ? 'royal' : (floor >= 50 ? 'mid' : 'low');
+    state.hl = code;
+    renderDongs();
+    renderTower();
+    renderTierChip();
+    if (window.APTMap) {
+      window.APTMap.setFocus(code, DB.unitText(dong, floor, parseInt(parts[2], 10)));
+      window.APTMap.setMystery(false);
+      var btn101 = $('apm-101');
+      if (btn101) btn101.setAttribute('aria-pressed', 'false');
+    }
+    scrollGridToFloor(floor);
+    var cell = document.querySelector('.unit[data-code="' + code + '"]');
+    if (cell) {
+      var grid = document.querySelector('.tower-card');
+      if (grid) {
+        var y = grid.getBoundingClientRect().top + window.pageYOffset - 70;
+        try { window.scrollTo({ top: y, behavior: 'smooth' }); } catch (e) { window.scrollTo(0, y); }
+      }
+    }
+    clearTimeout(hlTimer);
+    hlTimer = setTimeout(function () {
+      state.hl = '';
+      var el = document.querySelector('.unit.hl');
+      if (el) el.classList.remove('hl');
+    }, 9000);
+    return record;
+  }
+
+  var apmForm = $('apm-search-form');
+  if (apmForm) apmForm.addEventListener('submit', function (e) {
+    e.preventDefault();
+    var raw = $('apm-search').value;
+    var parsed = parseUnitQuery(raw);
+    if (!parsed) {
+      apmMessage('호수 형식이 올바르지 않습니다. 예) 100-4, F100-4', true);
+      return;
+    }
+    var dong = parsed.dong || state.dong;
+    var code = DB.unitCode(dong, parsed.floor, parsed.unit);
+    var rec = state.units[code];
+    guideToUnit(code, rec);
+    apmMessage(DB.unitText(dong, parsed.floor, parsed.unit) + ' — ' +
+      (rec ? (rec.status === 'CONFIRMED' ? '정식 입주 완료' : '임시 입주권 대기') : '빈 세대 · 지도에서 빛나는 점'), !rec);
+  });
+
+  /* ---------------- 안내 봇 ---------------- */
+  var botPanel = $('bot-panel'), botBtn = $('bot-btn'), botBubble = $('bot-bubble');
+
+  function botToggle(force) {
+    if (!botPanel || !botBtn) return;
+    var open = typeof force === 'boolean' ? force : botPanel.hidden;
+    botPanel.hidden = !open;
+    if (open && botBubble) botBubble.hidden = true;
+    botBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) setTimeout(function () { $('bot-handle').focus(); }, 60);
+  }
+  if (botBtn) botBtn.addEventListener('click', function () { botToggle(); });
+  // 처음 말풍선은 잠시 뒤 조용히 접는다 (모바일에서 본문을 가리지 않도록)
+  if (botBubble) {
+    setTimeout(function () {
+      if (botPanel && !botPanel.hidden) return;
+      botBubble.hidden = true;
+    }, 9000);
+  }
+  var botClose = $('bot-close');
+  if (botClose) botClose.addEventListener('click', function () { botToggle(false); });
+  var bubbleClose = $('bot-bubble-close');
+  if (bubbleClose) bubbleClose.addEventListener('click', function () {
+    if (botBubble) botBubble.hidden = true;
+  });
+
+  function botSay(html) {
+    if (botBubble) {
+      botBubble.hidden = false;
+      var span = $('bot-bubble-text');
+      if (span) span.innerHTML = html;
+    }
+  }
+
+  var botForm = $('bot-form');
+  if (botForm) botForm.addEventListener('submit', function (e) {
+    e.preventDefault();
+    var handle = $('bot-handle').value;
+    var out = $('bot-result');
+    var btn = $('bot-submit');
+    out.hidden = false;
+    out.innerHTML = '<span class="br-err">명부를 확인하는 중…</span>';
+    btn.disabled = true;
+    DB.lookup(handle).then(function (rec) {
+      var unitText = DB.unitText(rec.dong, rec.floor, rec.unit);
+      var stateText = rec.status === 'CONFIRMED' ? '정식 입주권' : (rec.status === 'REVOKED' ? '회수된 입주권' : '임시 입주권');
+      out.innerHTML = '';
+      var line = document.createElement('span');
+      line.className = 'br-unit';
+      line.textContent = unitText;
+      out.appendChild(line);
+      var desc = document.createElement('span');
+      desc.textContent = stateText + ' · ' + (rec.handle || '') + ' · ' + (rec.role || '');
+      out.appendChild(desc);
+
+      var actions = document.createElement('div');
+      actions.className = 'br-actions';
+      var go = document.createElement('button');
+      go.type = 'button';
+      go.id = 'bot-go';
+      go.textContent = '내 호수로 안내';
+      go.addEventListener('click', function () {
+        guideToUnit(rec.unit_code, rec);
+        botSay('<b>' + esc(unitText) + '</b>로 안내했어요. 지도에서 빛나는 점을 봐!');
+        botToggle(false);
+      });
+      var cardBtn = document.createElement('button');
+      cardBtn.type = 'button';
+      cardBtn.className = 'ghostb';
+      cardBtn.id = 'bot-card';
+      cardBtn.textContent = '입주권 카드 보기';
+      cardBtn.addEventListener('click', function () { botToggle(false); showCard(rec); });
+      actions.appendChild(go);
+      actions.appendChild(cardBtn);
+      out.appendChild(actions);
+
+      guideToUnit(rec.unit_code, rec);
+      botSay('찾았다! <b>' + esc(unitText) + '</b> · ' + esc(stateText) + '야. 지도에서 네 창문이 빛나고 있어.');
+    }).catch(function (err) {
+      var code = DB.errorCode(err);
+      out.innerHTML = '';
+      var msg = document.createElement('span');
+      msg.className = 'br-err';
+      msg.textContent = code === 'NOT_FOUND'
+        ? '아직 이 아이디로 신청된 입주권이 없어요. 빈 창문을 골라 신청해 보세요.'
+        : DB.errorMessage(err);
+      out.appendChild(msg);
+      if (code === 'INVALID_HANDLE') {
+        var help = document.createElement('span');
+        help.textContent = ' 예) @lastapt_10k';
+        out.appendChild(help);
+      } else if (code === 'NOT_FOUND') {
+        var actions = document.createElement('div');
+        actions.className = 'br-actions';
+        var pick = document.createElement('button');
+        pick.type = 'button';
+        pick.textContent = '빈 호수 고르러 가기';
+        pick.addEventListener('click', function () {
+          botToggle(false);
+          var grid = document.querySelector('.tower-card');
+          if (grid) {
+            var y = grid.getBoundingClientRect().top + window.pageYOffset - 70;
+            try { window.scrollTo({ top: y, behavior: 'smooth' }); } catch (e) { window.scrollTo(0, y); }
+          }
+        });
+        actions.appendChild(pick);
+        out.appendChild(actions);
+      }
+      botSay(code === 'NOT_FOUND'
+        ? '음… 이 아이디로는 아직 입주권이 없네. 빈 창문을 골라 봐!'
+        : '아이디를 다시 확인해 줄래?');
+    }).then(function () {
+      btn.disabled = false;
+    });
+  });
 
   /* ---------------- 신청 모달 ---------------- */
   function gradeFor(floor) { return DB.gradeOf(floor); }
@@ -469,6 +914,9 @@
   $('mystery-btn').addEventListener('click', function () {
     state.selected = null;
     state.mode = 'mystery';
+    if (window.APTMap) window.APTMap.setMystery(true);
+    var b101 = $('apm-101');
+    if (b101) b101.setAttribute('aria-pressed', 'true');
     $('apply-title').textContent = '⚠️ 101층 관리소장실 (0호)';
     $('apply-sub').textContent = '시스템 기록에 없는 최상층 특수 구역';
     var gb = $('apply-grade');
@@ -492,11 +940,26 @@
   Array.prototype.forEach.call(document.querySelectorAll('.zone-btn'), function (btn) {
     btn.addEventListener('click', function () {
       state.zone = btn.getAttribute('data-zone');
+      state.tier = null;
+      state.hl = '';
       Array.prototype.forEach.call(document.querySelectorAll('.zone-btn'), function (b) {
         b.classList.toggle('active', b === btn);
       });
+      renderTierChip();
       renderTower();
     });
+  });
+
+  // 번호로 이동 — "100-4" / "F100-4" 입력 후 Enter
+  $('search-input').addEventListener('keydown', function (e) {
+    if (e.key !== 'Enter') return;
+    var parsed = parseUnitQuery(e.target.value);
+    if (!parsed) return;
+    e.preventDefault();
+    var dong = parsed.dong || state.dong;
+    var code = DB.unitCode(dong, parsed.floor, parsed.unit);
+    guideToUnit(code, state.units[code]);
+    toast(DB.unitText(dong, parsed.floor, parsed.unit) + '로 이동했습니다.');
   });
 
   var searchTimer = null;
@@ -520,7 +983,7 @@
     });
   });
   document.addEventListener('keydown', function (e) {
-    if (e.key === 'Escape') closeAllModals();
+    if (e.key === 'Escape') { closeAllModals(); botToggle(false); }
   });
 
   // 신청 모달에서 '닫기'가 아닌 '보기' 모드의 제출 버튼 처리
@@ -540,6 +1003,7 @@
         footMode.hidden = false;
       }
     }
+    initMap();
     DB.init().then(function () {
       return refresh();
     }).catch(function (e) {

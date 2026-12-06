@@ -38,6 +38,7 @@
         빈 창문을 골라 <b>임시 입주권</b>을 받고, <a class="inline-link" href="https://instagram.com/lastapt_10k" target="_blank" rel="noopener">@lastapt_10k</a> 팔로우 확인 후 <b>정식 입주권</b>으로 확정됩니다.</p>
       <div class="hero-chips">
         <span class="chip">🏢 A~J동 · 100층 · 10호</span>
+        <span class="chip">🗺️ 단지 3D 지도</span>
         <span class="chip">👑 로열층 90~100F</span>
         <span class="chip">🔒 101F 0호 관리소장실</span>
       </div>
@@ -79,11 +80,127 @@
       </div>
       <div class="stat-pill">
         <div class="stat-label">로열층 (90~100F)</div>
-        <div class="stat-val royal-val" id="royal-count">0 / 1,000</div>
+        <div class="stat-val royal-val" id="royal-count">0 / 1,100</div>
       </div>
     </div>
   </section>
 
+  <!-- ============ 3D 단지 지도 ============ -->
+  <section class="apm-card" id="apt-map" aria-labelledby="apm-title">
+    <div class="apm-head">
+      <div class="apm-heading">
+        <h2 id="apm-title"><span class="apm-code">APT MAP</span> · 10,000</h2>
+        <p class="apm-sub">빛나는 점 하나가 세대 하나. A~J동 100층 × 10호, 10,000세대의 야경.</p>
+      </div>
+    </div>
+    <div class="apm-body">
+      <div class="apm-stage">
+        <canvas id="apt-canvas" aria-label="3D 아파트 단지 지도 — 끌어서 돌려 볼 수 있습니다"></canvas>
+        <div class="apm-overlay">
+          <button class="apm-btn" id="apm-all" type="button">전체 보기</button>
+          <button class="apm-btn danger" id="apm-101" type="button">101F 관리소장실</button>
+        </div>
+        <p class="apm-hint">끌어서 돌려 보세요 · 동을 누르면 그 동 배치도로 이동</p>
+      </div>
+      <aside class="apm-side">
+        <div class="apm-side-block">
+          <span class="apm-side-label">단지 현황</span>
+          <div class="apm-counters" id="apm-counters">
+            <span class="apm-counter"><i class="apm-dot conf" aria-hidden="true"></i>확정 <b id="apm-conf">0</b></span>
+            <span class="apm-counter"><i class="apm-dot pend" aria-hidden="true"></i>임시 <b id="apm-pend">0</b></span>
+          </div>
+        </div>
+        <form class="apm-search" id="apm-search-form" novalidate>
+          <label for="apm-search">원하는 호수 확인</label>
+          <input id="apm-search" type="search" autocomplete="off" placeholder="예) 100-4, F100-4" aria-label="호수로 지도에서 찾기" />
+          <button class="apm-search-btn" id="apm-search-btn" type="submit">호수 찾기</button>
+        </form>
+        <p class="apm-msg" id="apm-msg" role="status" hidden></p>
+        <div class="apm-side-block apm-legend-wrap">
+          <span class="apm-side-label">범례</span>
+          <p class="apm-legend">
+            <span><i class="apm-dot conf" aria-hidden="true"></i>정식 입주</span>
+            <span><i class="apm-dot pend" aria-hidden="true"></i>임시 입주권</span>
+            <span><i class="apm-dot empty" aria-hidden="true"></i>빈 세대</span>
+            <span><i class="apm-dot ghost" aria-hidden="true"></i>101F 0호</span>
+          </p>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ============ 마일스톤 ============ -->
+  <section class="ms-section" id="milestones" aria-labelledby="ms-title">
+    <div class="ms-head">
+      <h2 id="ms-title">입주자가 모이면, 일어나는 일</h2>
+      <p class="ms-sub">숫자가 찰 때마다 무언가 열립니다. 무엇이 열리는지는 그때 공개됩니다.</p>
+    </div>
+    <div class="ms-grid" id="ms-grid">
+      <article class="ms-card locked" data-goal="1000">
+        <header class="ms-card-head">
+          <span class="ms-num">1,000명</span>
+          <span class="ms-lock">🔒 LOCKED</span>
+        </header>
+        <p class="ms-desc" data-locked="??? · 공개 예정" data-open="로비에 첫 번째 불이 들어옵니다.">??? · 공개 예정</p>
+        <div class="ms-bar"><span class="ms-fill" style="width:0%"></span></div>
+        <p class="ms-count" data-total="1,000">0 / 1,000</p>
+      </article>
+      <article class="ms-card locked" data-goal="5000">
+        <header class="ms-card-head">
+          <span class="ms-num">5,000명</span>
+          <span class="ms-lock">🔒 LOCKED</span>
+        </header>
+        <p class="ms-desc" data-locked="??? · 공개 예정" data-open="지하 주차장의 봉인이 풀립니다.">??? · 공개 예정</p>
+        <div class="ms-bar"><span class="ms-fill" style="width:0%"></span></div>
+        <p class="ms-count" data-total="5,000">0 / 5,000</p>
+      </article>
+      <article class="ms-card locked final" data-goal="10000">
+        <header class="ms-card-head">
+          <span class="ms-num">10,000명</span>
+          <span class="ms-lock">🔒 LOCKED</span>
+        </header>
+        <p class="ms-desc" data-locked="??? · 마지막 성문 닫힘" data-open="마지막 성문이 닫힙니다.">??? · 마지막 성문 닫힘</p>
+        <div class="ms-bar"><span class="ms-fill" style="width:0%"></span></div>
+        <p class="ms-count" data-total="10,000">0 / 10,000</p>
+      </article>
+    </div>
+  </section>
+
+  <!-- ============ 등급 카드 ============ -->
+  <section class="grade-section" id="grades" aria-labelledby="grade-title">
+    <div class="grade-head">
+      <h2 id="grade-title">세대 등급</h2>
+      <p>같은 10,000세대라도 층마다 다릅니다. 누르면 그 층 구역으로 바로 이동합니다. 좋은 자리는 먼저 온 사람 것.</p>
+    </div>
+    <div class="grade-grid" id="grade-grid">
+      <button class="grade-card royal" type="button" data-tier="royal" aria-pressed="false">
+        <span class="gc-top"><span class="gc-name">로열층</span><span class="gc-badge">ROYAL</span></span>
+        <span class="gc-range">90~100F · 1,100세대</span>
+        <span class="gc-stars" aria-label="별 5개">★★★★★</span>
+        <span class="gc-occ" data-tier-occ="royal">0 / 1,100 입주</span>
+      </button>
+      <button class="grade-card high" type="button" data-tier="high" aria-pressed="false">
+        <span class="gc-top"><span class="gc-name">고층</span><span class="gc-badge">HIGH</span></span>
+        <span class="gc-range">65~89F · 2,500세대</span>
+        <span class="gc-stars" aria-label="별 4개">★★★★☆</span>
+        <span class="gc-occ" data-tier-occ="high">0 / 2,500 입주</span>
+      </button>
+      <button class="grade-card mid" type="button" data-tier="mid" aria-pressed="false">
+        <span class="gc-top"><span class="gc-name">중층</span><span class="gc-badge">MID</span></span>
+        <span class="gc-range">35~64F · 3,000세대</span>
+        <span class="gc-stars" aria-label="별 3개">★★★☆☆</span>
+        <span class="gc-occ" data-tier-occ="mid">0 / 3,000 입주</span>
+      </button>
+      <button class="grade-card low" type="button" data-tier="low" aria-pressed="false">
+        <span class="gc-top"><span class="gc-name">저층</span><span class="gc-badge">LOW</span></span>
+        <span class="gc-range">1~34F · 3,400세대</span>
+        <span class="gc-stars" aria-label="별 2개">★★☆☆☆</span>
+        <span class="gc-occ" data-tier-occ="low">0 / 3,400 입주</span>
+      </button>
+    </div>
+  </section>
+
+  <!-- 101F 관리소장실 — 호수표 바로 위 붉은 배너 -->
   <button class="mystery-bar" id="mystery-btn" type="button">
     <span class="mystery-left">
       <span class="red-window" aria-hidden="true">101</span>
@@ -121,7 +238,12 @@
           <span class="lg-item"><span class="lg-box pending"></span>임시</span>
           <span class="lg-item"><span class="lg-box occ"></span>정식</span>
           <span class="lg-item"><span class="lg-box royal"></span>로열</span>
+          <span class="lg-item"><span class="lg-box ghost"></span>101F</span>
         </div>
+      </div>
+      <div class="tier-chip" id="tier-chip" hidden>
+        <span id="tier-chip-text">등급 보기</span>
+        <button type="button" id="tier-chip-clear" aria-label="등급 필터 해제">✕</button>
       </div>
       <div class="floors-wrap" id="floors-wrap"></div>
       <p class="tower-foot">창문을 누르면 그 세대의 입주 신청서가 열립니다. <span id="zone-foot-count"></span></p>
@@ -136,10 +258,35 @@
     </section>
   </div>
 
+  <!-- ============ 역할 명단 · 입주 수칙 ============ -->
+  <section class="role-section" id="role-section" aria-labelledby="role-title">
+    <div class="role-head">
+      <h2 id="role-title">역할 명단 · 입주 수칙</h2>
+      <p>입주자는 반드시 하나의 역할을 맡습니다. 직접 지은 역할은 아래에 자동으로 분류됩니다.</p>
+    </div>
+    <div class="role-tabs" role="tablist" aria-label="역할 · 수칙">
+      <button class="role-tab active" type="button" role="tab" data-rtab="roles" aria-selected="true" aria-controls="role-panel-roles">역할 명단</button>
+      <button class="role-tab" type="button" role="tab" data-rtab="rules" aria-selected="false" aria-controls="role-panel-rules">입주 수칙</button>
+    </div>
+    <div class="role-panel" id="role-panel-roles" role="tabpanel">
+      <p class="role-sum" id="role-sum">아직 등록된 역할이 없습니다.</p>
+      <div class="role-cats" id="role-cats"></div>
+    </div>
+    <div class="role-panel" id="role-panel-rules" role="tabpanel" hidden>
+      <ol class="rules-list">
+        <li><b>한 아이디 = 한 세대.</b> 이미 신청한 아이디는 다른 호수에 중복 신청할 수 없습니다.</li>
+        <li><b>한 번 정한 호수는 바뀌지 않습니다.</b> 회수된 호수만 다시 열립니다.</li>
+        <li><b>모든 입주자는 역할을 가집니다.</b> 역할이 없는 세대는 정식 입주로 확정되지 않습니다.</li>
+        <li><b>임시 입주권은 팔로우 확인 후 정식이 됩니다.</b> 팔로우를 풀면 입주권은 회수됩니다.</li>
+        <li><b>101층 0호 관리소장실은 입주 대상이 아닙니다.</b> 이 세대에 대해서는 아무것도 묻지 마세요.</li>
+      </ol>
+    </div>
+  </section>
+
   <section class="notice-card">
     <h2>입주 안내</h2>
     <ol>
-      <li><b>빈 호수 선택</b> — 동·층·호수를 고르면 등급(로열/미들/베이스)이 정해집니다.</li>
+      <li><b>빈 호수 선택</b> — 동·층·호수를 고르면 등급(로열/고층/중층/저층)이 정해집니다.</li>
       <li><b>임시 입주권 발급</b> — 인스타그램 아이디와 아파트에서 맡을 역할을 적으면 바로 카드 PNG가 나옵니다.</li>
       <li><b>팔로우 확인 → 정식 입주권</b> — <a class="inline-link" href="https://instagram.com/lastapt_10k" target="_blank" rel="noopener">@lastapt_10k</a>를 팔로우하면 운영자가 확인 후 정식 입주권으로 확정합니다.</li>
       <li><b>조회·재발급</b> — 아이디로 언제든 정식 입주권 카드를 다시 저장할 수 있습니다. 언팔로우 시 회수됩니다.</li>
@@ -157,6 +304,56 @@
     <a href="admin.html">관리자</a>
   </span>
 </footer>
+
+<!-- ============ 우측 하단 안내 봇 ============ -->
+<div class="bot-dock" id="bot-dock">
+  <div class="bot-bubble" id="bot-bubble" role="status">
+    <button class="bot-bubble-close" id="bot-bubble-close" type="button" aria-label="말풍선 닫기">✕</button>
+    <span id="bot-bubble-text">안녕! 나는 <b>안내 봇 빌딩이</b>야. 아이디를 넣으면 네 호수로 데려다줄게!</span>
+  </div>
+  <button class="bot-btn" id="bot-btn" type="button" aria-expanded="false" aria-controls="bot-panel" aria-label="아파트 안내 봇 빌딩이 열기">
+    <svg viewBox="0 0 64 64" role="img" aria-hidden="true">
+      <defs>
+        <linearGradient id="botBody" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#1c2b47" />
+          <stop offset="1" stop-color="#0d1526" />
+        </linearGradient>
+      </defs>
+      <line x1="32" y1="15" x2="32" y2="9" stroke="#94a3b8" stroke-width="2" />
+      <circle cx="32" cy="7.5" r="3" fill="#ef4444">
+        <animate attributeName="opacity" values="1;0.35;1" dur="2s" repeatCount="indefinite" />
+      </circle>
+      <rect x="13" y="15" width="38" height="38" rx="8" fill="url(#botBody)" stroke="#fbbf24" stroke-width="1.6" />
+      <g fill="#38bdf8" opacity="0.75">
+        <rect x="18" y="20" width="5" height="5" rx="1" />
+        <rect x="27" y="20" width="5" height="5" rx="1" />
+        <rect x="36" y="20" width="5" height="5" rx="1" />
+        <rect x="18" y="30" width="5" height="5" rx="1" fill="#fbbf24" />
+        <rect x="36" y="30" width="5" height="5" rx="1" fill="#fbbf24" />
+      </g>
+      <rect x="24" y="29" width="16" height="12" rx="6" fill="#0a1120" stroke="#38bdf8" stroke-width="1.2" />
+      <circle cx="29" cy="35" r="2.1" fill="#7dd3fc" />
+      <circle cx="35" cy="35" r="2.1" fill="#7dd3fc" />
+      <rect x="24" y="45" width="16" height="4" rx="2" fill="#1e293b" />
+      <rect x="16" y="53" width="8" height="5" rx="2" fill="#475569" />
+      <rect x="40" y="53" width="8" height="5" rx="2" fill="#475569" />
+      <rect x="7" y="28" width="5" height="13" rx="2.5" fill="#334155" />
+      <rect x="52" y="28" width="5" height="13" rx="2.5" fill="#334155" />
+    </svg>
+  </button>
+  <div class="bot-panel" id="bot-panel" hidden>
+    <div class="bot-panel-head">
+      <strong>안내 봇 빌딩이</strong>
+      <button class="icon-btn" id="bot-close" type="button" aria-label="닫기">✕</button>
+    </div>
+    <p class="bot-panel-help">인스타그램 아이디를 넣으면 내 입주권과 호수로 안내해 드려요.</p>
+    <form class="bot-form" id="bot-form" novalidate>
+      <input id="bot-handle" type="text" autocomplete="off" placeholder="@lastapt_10k" aria-label="인스타그램 아이디" maxlength="31" />
+      <button type="submit" id="bot-submit">안내받기</button>
+    </form>
+    <div class="bot-result" id="bot-result" hidden></div>
+  </div>
+</div>
 
 <!-- 입주 신청 모달 -->
 <div class="modal-bg" id="apply-modal" role="dialog" aria-modal="true" aria-labelledby="apply-title">
@@ -242,7 +439,9 @@
 
 <script src="assets/js/config.js"></script>
 <script src="assets/js/db.js"></script>
+<script src="assets/js/roles.js"></script>
 <script src="assets/js/card.js"></script>
+<script src="assets/js/map3d.js"></script>
 <script src="assets/js/app.js"></script>
 </body>
 </html>
