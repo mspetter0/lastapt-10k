@@ -75,6 +75,38 @@
     ['apply-modal', 'card-modal', 'lookup-modal'].forEach(closeModal);
   }
 
+  /* ---------------- 역할·가져올 것 미입력 안내 ---------------- */
+  // '/' '·' '|' ',' '-' 같은 구분자만 적은 경우도 '둘 다 비어 있음'으로 본다.
+  function roleIsEmpty(raw) {
+    return String(raw == null ? '' : raw).replace(/[\/·|,、\-–—_]+/g, '').trim().length === 0;
+  }
+  function setRoleInvalid(on) {
+    var input = $('inp-role');
+    if (!input) return;
+    var field = input.closest('.field');
+    if (field) field.classList.toggle('invalid', !!on);
+    if (on) input.setAttribute('aria-invalid', 'true');
+    else input.removeAttribute('aria-invalid');
+  }
+  function openRoleRequired() {
+    var errorEl = $('apply-error');
+    if (errorEl) { errorEl.textContent = ''; errorEl.hidden = true; }
+    setRoleInvalid(true);
+    openModal('role-required-modal');
+  }
+  function closeRoleRequired() {
+    closeModal('role-required-modal');
+    var applyEl = $('apply-modal');
+    var applyOpen = !!(applyEl && applyEl.classList.contains('open'));
+    // 신청 모달이 열려 있는 동안에는 뒤 페이지 스크롤을 계속 잠근다
+    if (applyOpen) document.body.style.overflow = 'hidden';
+    var input = $('inp-role');
+    if (applyOpen && input && !input.readOnly) {
+      try { input.focus({ preventScroll: true }); } catch (e) { input.focus(); }
+      if (input.scrollIntoView) input.scrollIntoView({ block: 'center' });
+    }
+  }
+
   /* ---------------- 데이터 ---------------- */
   function setUnits(list) {
     var map = {};
@@ -939,6 +971,7 @@
     var errorEl = $('apply-error');
     errorEl.innerHTML = '';
     errorEl.hidden = true;
+    setRoleInvalid(false);
 
     var submit = $('btn-apply');
     submit.textContent = record ? (record.status === 'CONFIRMED' ? '입주권 카드 보기' : '임시 입주권 카드 보기') : '임시 입주권 받기';
@@ -1035,6 +1068,12 @@
     errorEl.textContent = '';
     errorEl.hidden = true;
 
+    // 역할·가져올 것이 둘 다 비어 있으면 안내 창을 띄우고 신청을 막는다
+    if (roleIsEmpty(payload.role)) {
+      openRoleRequired();
+      return;
+    }
+
     try {
       DB.validateApplication(payload);
     } catch (err) {
@@ -1066,6 +1105,10 @@
       btn.disabled = false;
       btn.textContent = state.mode === 'view' ? '카드 보기' : '임시 입주권 받기';
     });
+  });
+
+  $('inp-role').addEventListener('input', function () {
+    if (!roleIsEmpty(this.value)) setRoleInvalid(false);
   });
 
   /* ---------------- 카드 ---------------- */
@@ -1157,6 +1200,7 @@
     applyErrorToken++;
     $('apply-error').innerHTML = '';
     $('apply-error').hidden = true;
+    setRoleInvalid(false);
     var submit = $('btn-apply');
     submit.textContent = '닫기';
     submit.dataset.mode = 'mystery';
@@ -1207,11 +1251,16 @@
   });
   Array.prototype.forEach.call(document.querySelectorAll('.modal-bg'), function (bg) {
     bg.addEventListener('mousedown', function (e) {
-      if (e.target === bg) closeModal(bg.id);
+      if (e.target !== bg) return;
+      if (bg.id === 'role-required-modal') { closeRoleRequired(); return; }
+      closeModal(bg.id);
     });
   });
+  $('role-required-ok').addEventListener('click', function () { closeRoleRequired(); });
   document.addEventListener('keydown', function (e) {
-    if (e.key === 'Escape') { closeAllModals(); botToggle(false); }
+    if (e.key !== 'Escape') return;
+    if ($('role-required-modal').classList.contains('open')) { closeRoleRequired(); return; }
+    closeAllModals(); botToggle(false);
   });
 
   // 신청 모달에서 '닫기'가 아닌 '보기' 모드의 제출 버튼 처리

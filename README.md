@@ -32,7 +32,7 @@ lastapt-10k/
 │  └─ config.example.json     # 복사해서 config.json 으로 (로컬 관리자 비밀번호)
 ├─ supabase/schema.sql        # Supabase 테이블·RLS·RPC 함수
 ├─ apps-script/Code.gs        # Google Sheets 백엔드
-└─ tests/e2e.py               # Playwright E2E (백엔드당 141개 · 총 282개 체크)
+└─ tests/e2e.py               # Playwright E2E (백엔드당 151개 · 총 302개 체크)
 ```
 
 ## 2. 로컬에서 바로 실행
@@ -127,7 +127,7 @@ window.LASTAPT_CONFIG = { backend: 'gas', gas: { url: 'https://script.google.com
 
 공통 규칙(모든 백엔드 동일):
 - 아이디는 소문자 정규화, `@` 자동 부착, `^@[a-z0-9._]{2,30}$`
-- 역할 2~60자
+- 역할 2~60자 — 역할과 가져올 것을 **둘 다** 비우면(구분자 `/`·`·`만 적은 경우 포함) 신청을 막고, 신청 모달 위에 「역할과 가져올 것을 적어 주세요」 안내 창을 띄웁니다.
 - 살아있는 신청 기준 **호수 1개 = 1건**, **아이디 1개 = 1건**
 - 등급(화면 표시): 90~100F `ROYAL` / 65~89F `HIGH` / 35~64F `MIDDLE` / 1~34F `LOW` — 층 번호로 계산하는 4단계
 - 저장용 `units.grade` 값은 기존 스키마·데이터 호환을 위해 `ROYAL`(90~100F) / `MIDDLE`(50~89F) / `BASE`(1~49F) 3값을 그대로 쓰고, 화면에는 절대 노출하지 않음
@@ -168,7 +168,7 @@ window.LASTAPT_CONFIG = { backend: 'gas', gas: { url: 'https://script.google.com
 ## 10. 테스트
 
 ```bash
-python3 tests/e2e.py            # mock + local 두 백엔드, 282개 체크
+python3 tests/e2e.py            # mock + local 두 백엔드, 302개 체크
 python3 tests/supabase_smoke.py # 실제 Supabase 연결 스모크 (비파괴, 19개 체크)
 python3 tests/e2e.py --backend local
 ```

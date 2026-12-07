@@ -388,8 +388,8 @@
       </div>
       <div class="field">
         <label for="inp-role">아파트에서 맡을 역할 / 가져올 것 <span class="req">필수</span></label>
-        <input id="inp-role" name="role" type="text" autocomplete="off" placeholder="예: 옥상 삼겹살집 사장 (불판 50개)" maxlength="60" />
-        <p class="field-hint">10~60자 이내로 적어 주세요. 카드에 그대로 인쇄됩니다.</p>
+        <input id="inp-role" name="role" type="text" autocomplete="off" placeholder="예: 경찰 / 권총" maxlength="60" />
+        <p class="field-hint">역할과 가져올 것을 함께 적어 주세요. 2~60자, 카드에 그대로 인쇄됩니다.</p>
       </div>
       <div class="form-error" id="apply-error" role="alert" hidden></div>
       <div class="modal-actions">
@@ -397,6 +397,22 @@
         <button class="btn btn-save" type="submit" id="btn-apply">임시 입주권 받기</button>
       </div>
     </form>
+  </div>
+</div>
+
+<!-- 역할 · 가져올 것 미입력 안내 창 (신청 모달 위에 뜬다) -->
+<div class="modal-bg alert" id="role-required-modal" role="alertdialog" aria-modal="true" aria-labelledby="role-required-title" aria-describedby="role-required-desc">
+  <div class="modal alert-modal">
+    <div class="alert-icon" aria-hidden="true">!</div>
+    <h3 id="role-required-title">역할과 가져올 것을 적어 주세요</h3>
+    <p class="alert-desc" id="role-required-desc">
+      <b>아파트에서 맡을 역할</b>과 <b>가져올 것</b>이 둘 다 비어 있어요.<br />
+      한 칸에 <code>역할 / 가져올 것</code> 형식으로 함께 적어 주세요.
+    </p>
+    <p class="alert-example">예: 경찰 / 권총 · 옥상 삼겹살집 사장 / 불판 50개</p>
+    <div class="modal-actions">
+      <button class="btn btn-save" type="button" id="role-required-ok">확인</button>
+    </div>
   </div>
 </div>
 

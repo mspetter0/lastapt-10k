@@ -14,6 +14,7 @@
   6) 회수(REVOKED) → 빈 호수 복원 → 조회 불가
   7) 모바일 390×844 / PC 1440×900 레이아웃 겹침 0, 가로 넘침 0
   8) 내 호수 찾기 부분 검색(자동완성) — 이름·역할 일부, 탭/키보드 선택, 정확 일치 없을 때 안내
+  9) 역할·가져올 것 둘 다 미입력 → 안내 창 표시 · 신청 차단
 """
 import argparse
 import os
@@ -246,6 +247,59 @@ def run_flow(pw, base, backend):
     page.wait_for_selector('#apply-modal.open')
     check('[%s] 101F 0호 미스터리 칸' % backend, '101층' in page.inner_text('#apply-title'), page.inner_text('#apply-title'))
     page.click('#apply-modal .icon-btn')
+
+    # ---- 1b. 역할·가져올 것 둘 다 미입력 → 안내 창 ----
+    cell(page, 5).click()
+    page.wait_for_selector('#apply-modal.open')
+    page.fill('#inp-handle', '@e2e_blank')
+    page.fill('#inp-role', '')
+    page.click('#btn-apply')
+    page.wait_for_selector('#role-required-modal.open', timeout=5000)
+    alert_text = page.inner_text('#role-required-modal')
+    check('[%s] 역할·가져올 것 미입력 안내 창' % backend,
+          '역할' in alert_text and '가져올' in alert_text, alert_text.replace('\n', ' | '))
+    check('[%s] 안내 창이 신청 모달 위(z-index)에 뜨고 배경 덮음' % backend, page.evaluate("""() => {
+        const a = document.getElementById('role-required-modal');
+        const p = document.getElementById('apply-modal');
+        return a.classList.contains('open') && parseInt(getComputedStyle(a).zIndex, 10) > parseInt(getComputedStyle(p).zIndex, 10);
+    }"""))
+    check('[%s] 빈 값 제출 차단 (카드 없음 · 신청 0건)' % backend,
+          not page.is_visible('#card-modal') and page.is_visible('#apply-modal')
+          and page.inner_text('#pending-count').strip() == '0' and page.inner_text('#confirmed-count').strip() == '0',
+          page.inner_text('#pending-count') + ' / ' + page.inner_text('#confirmed-count'))
+    check('[%s] 역할 칸 빨간 테두리 표시' % backend,
+          'invalid' in page.evaluate("() => document.querySelector('#inp-role').closest('.field').className"))
+    abox = page.evaluate("""() => {
+        const r = document.querySelector('#role-required-modal .alert-modal').getBoundingClientRect();
+        return {top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), right: Math.round(r.right),
+                vw: window.innerWidth, vh: window.innerHeight};
+    }""")
+    check('[%s] 모바일 안내 창이 화면 안에 표시' % backend,
+          abox['top'] >= 0 and abox['bottom'] <= abox['vh'] and abox['left'] >= 0 and abox['right'] <= abox['vw'], abox)
+    shot(page, 'role-required-%s' % backend)
+
+    page.click('#role-required-ok')
+    page.wait_for_selector('#role-required-modal.open', state='hidden')
+    check('[%s] 확인 후 신청 모달 유지 + 역할 칸으로 이동' % backend,
+          page.is_visible('#apply-modal')
+          and page.evaluate("() => document.activeElement && document.activeElement.id") == 'inp-role',
+          page.evaluate("() => document.activeElement && document.activeElement.id"))
+
+    # 구분자만 적은 경우('/' '·' 등)도 '둘 다 미입력'으로 본다
+    page.fill('#inp-role', ' / ')
+    page.click('#btn-apply')
+    page.wait_for_selector('#role-required-modal.open', timeout=5000)
+    check('[%s] 구분자만 입력해도 안내 창' % backend, page.is_visible('#role-required-modal'))
+    page.click('#role-required-ok')
+    page.wait_for_selector('#role-required-modal.open', state='hidden')
+    # 키보드 입력이 들어오면 빨간 표시 해제
+    page.fill('#inp-role', '경찰 / 권총')
+    check('[%s] 입력을 시작하면 역할 칸 경고 해제' % backend,
+          'invalid' not in page.evaluate("() => document.querySelector('#inp-role').closest('.field').className"))
+    page.click('#apply-modal .icon-btn')
+    page.wait_for_selector('#apply-modal.open', state='hidden')
+    check('[%s] 미입력 테스트 후에도 신청 0건' % backend,
+          page.inner_text('#pending-count').strip() == '0' and page.inner_text('#confirmed-count').strip() == '0')
 
     # ---- 2. 임시 신청 ----
     apply_unit(page, 1, HANDLE, '옥상 삼계탕집 사장')
@@ -654,6 +708,25 @@ def run_desktop(pw, base, backend):
     }""")
     check('[%s] PC 지도·카드 넘침 없음' % backend, inside)
     shot(page, 'desktop-index-%s' % backend)
+
+    # 미입력 안내 창도 PC 화면 안에 들어오는지
+    cell(page, 5).click()
+    page.wait_for_selector('#apply-modal.open')
+    page.fill('#inp-handle', '@e2e_desk')
+    page.click('#btn-apply')
+    page.wait_for_selector('#role-required-modal.open', timeout=5000)
+    dbox = page.evaluate("""() => {
+        const r = document.querySelector('#role-required-modal .alert-modal').getBoundingClientRect();
+        return {top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), right: Math.round(r.right),
+                sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth};
+    }""")
+    check('[%s] PC 안내 창 화면 안에 표시' % backend,
+          dbox['top'] >= 0 and dbox['bottom'] <= 900 and dbox['left'] >= 0 and dbox['right'] <= 1440
+          and dbox['sw'] <= dbox['cw'] + 1, dbox)
+    shot(page, 'desktop-role-required-%s' % backend)
+    page.click('#role-required-ok')
+    page.wait_for_selector('#role-required-modal.open', state='hidden')
+    page.click('#apply-modal .icon-btn')
 
     open_admin(page, base, backend)
     if page.is_visible('#login-view'):
