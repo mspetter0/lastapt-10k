@@ -210,8 +210,9 @@
     quota: function () {
       var max = mockMaxPerDay();
       var used = this._attempts().length;
+      // 데모라 실제 IP 가 없다 — 안내 창에 '접속 IP mock'이 보이지 않도록 비워 둔다.
       return Promise.resolve({
-        ip: 'mock', limit: max, used: used,
+        ip: '', limit: max, used: used,
         remaining: max > 0 ? Math.max(0, max - used) : null
       });
     },

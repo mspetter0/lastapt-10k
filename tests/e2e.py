@@ -932,6 +932,7 @@ def run_suggest(pw, base, backend):
 
 def shot_view(page, name):
     """모바일 화면 그대로(스크롤 없이) 캡처 — 모달 가독성 확인용"""
+    page.wait_for_timeout(450)  # 안내 창 등장 애니메이션(.16s)이 끝난 뒤 캡처
     path = SHOTS / (name + '.png')
     page.screenshot(path=str(path))
     return str(path)
