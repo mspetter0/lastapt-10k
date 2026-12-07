@@ -147,6 +147,8 @@
     renderRoles();
     renderMapStats(confirmed.length, pending.length);
     syncMap();
+    // 명부가 새로 불러와졌으면 열려 있는 추천 목록도 최신 상태로
+    if (heroPanel && !heroPanel.hidden && heroInput) heroRenderSuggest(heroInput.value);
   }
 
   function renderDongs() {
@@ -567,39 +569,216 @@
       (rec ? (rec.status === 'CONFIRMED' ? '정식 입주 완료' : '임시 입주권 대기') : '빈 세대 · 지도에서 빛나는 점'), !rec);
   });
 
-  /* ---------------- 히어로: 내 호수 찾기 ---------------- */
+  /* ---------------- 히어로: 내 호수 찾기 (부분 검색) ---------------- */
   var heroForm = $('hero-lookup-form');
-  if (heroForm) heroForm.addEventListener('submit', function (e) {
-    e.preventDefault();
-    var input = $('hero-handle');
-    var msg = $('hero-msg');
-    var btn = $('hero-lookup-btn');
-    var handle = input ? input.value : '';
-    if (msg) { msg.hidden = true; msg.className = 'hero-msg'; }
-    if (btn) btn.disabled = true;
+  var heroInput = $('hero-handle');
+  var heroBtn = $('hero-lookup-btn');
+  var heroMsg = $('hero-msg');
+  var heroWrap = document.querySelector('.hero-lookup-wrap');
+  var heroPanel = $('hero-suggest');
+  var heroList = $('hero-suggest-list');
+  var heroHead = $('hero-suggest-head');
+  var heroActive = -1;            // 키보드로 고른 추천 항목
+  var HERO_MIN = 2;               // 부분 검색 최소 글자 수
+  var HERO_MAX = 8;               // 한 번에 보여 줄 추천 수
 
-    DB.lookup(handle).then(function (rec) {
+  // 입력값 → 비교용 문자열 (@ 제거 · 소문자 · 공백 제거)
+  function heroQuery(raw) {
+    return String(raw == null ? '' : raw).trim().toLowerCase().replace(/^@+/, '').replace(/\s+/g, '');
+  }
+
+  // 이름 일부(2글자 이상) 또는 역할명 일부로 현재 입주자·대기자 찾기
+  function heroMatches(raw) {
+    var q = heroQuery(raw);
+    if (q.length < HERO_MIN) return [];
+    var found = [];
+    Object.keys(state.units).forEach(function (code) {
+      var u = state.units[code];
+      if (!u || u.status === 'REVOKED') return;
+      var h = String(u.handle || '').toLowerCase().replace(/^@+/, '');
+      var role = String(u.role || '').toLowerCase();
+      var rank = -1;
+      if (h === q) rank = 0;
+      else if (h.indexOf(q) === 0) rank = 1;
+      else if (h.indexOf(q) !== -1) rank = 2;
+      else if (role.indexOf(q) !== -1 || role.replace(/\s+/g, '').indexOf(q) !== -1) rank = 3;
+      if (rank < 0) return;
+      found.push({ rank: rank, handle: h, rec: u });
+    });
+    found.sort(function (a, b) {
+      if (a.rank !== b.rank) return a.rank - b.rank;
+      if (a.handle !== b.handle) return a.handle < b.handle ? -1 : 1;
+      return String(a.rec.unit_code) < String(b.rec.unit_code) ? -1 : 1;
+    });
+    return found.map(function (x) { return x.rec; });
+  }
+
+  function heroSetExpanded(open) {
+    if (heroInput) heroInput.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (!open && heroInput) heroInput.removeAttribute('aria-activedescendant');
+  }
+
+  function heroCloseSuggest() {
+    if (!heroPanel) return;
+    heroPanel.hidden = true;
+    if (heroList) heroList.innerHTML = '';
+    heroActive = -1;
+    heroSetExpanded(false);
+  }
+
+  function heroPaintActive() {
+    if (!heroList) return;
+    Array.prototype.forEach.call(heroList.children, function (li, i) {
+      var on = i === heroActive;
+      li.classList.toggle('active', on);
+      li.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    if (!heroInput) return;
+    if (heroActive >= 0) heroInput.setAttribute('aria-activedescendant', 'hero-suggest-opt-' + heroActive);
+    else heroInput.removeAttribute('aria-activedescendant');
+  }
+
+  // 추천 목록 그리기 — items 는 PENDING·CONFIRMED 만, 최대 HERO_MAX 개
+  function heroRenderSuggest(raw, note) {
+    var items = heroMatches(raw);
+    if (!heroPanel || !heroList) return items;
+    heroActive = -1;
+    if (!items.length) { heroCloseSuggest(); return items; }
+    var top = items.slice(0, HERO_MAX);
+    heroList.innerHTML = '';
+    top.forEach(function (u, i) {
+      var li = document.createElement('li');
+      li.className = 'hero-suggest-item';
+      li.id = 'hero-suggest-opt-' + i;
+      li.setAttribute('role', 'option');
+      li.setAttribute('aria-selected', 'false');
+      li.dataset.handle = u.handle;
+
+      var handleEl = document.createElement('span');
+      handleEl.className = 'hs-handle';
+      handleEl.textContent = u.handle;
+
+      var metaEl = document.createElement('span');
+      metaEl.className = 'hs-meta';
+      metaEl.textContent = DB.unitText(u.dong, u.floor, u.unit);
+
+      var badge = document.createElement('span');
+      badge.className = 'hs-badge ' + (u.status === 'CONFIRMED' ? 'ok' : 'wait');
+      badge.textContent = u.status === 'CONFIRMED' ? '정식' : '대기';
+
+      li.appendChild(handleEl);
+      li.appendChild(metaEl);
+      li.appendChild(badge);
+      li.addEventListener('click', function () { heroChoose(u.handle); });
+      heroList.appendChild(li);
+    });
+    if (heroHead) {
+      heroHead.textContent = note || ((items.length > top.length
+        ? '이름이 비슷한 ' + items.length + '명 중 ' + top.length + '명'
+        : '이름이 비슷한 ' + items.length + '명') + ' · 누르면 바로 찾아 드려요');
+    }
+    heroPanel.hidden = false;
+    heroSetExpanded(true);
+    return items;
+  }
+
+  function heroMessage(text, ok) {
+    if (!heroMsg) return;
+    heroMsg.className = 'hero-msg' + (ok ? ' ok' : '');
+    heroMsg.textContent = text;
+    heroMsg.hidden = false;
+  }
+
+  // 실제 조회 — 성공하면 카드 대신 배치도·지도로 안내 (기존 동작 유지)
+  function heroLookup(handle) {
+    if (heroMsg) { heroMsg.hidden = true; heroMsg.className = 'hero-msg'; }
+    if (heroBtn) heroBtn.disabled = true;
+    return DB.lookup(handle).then(function (rec) {
+      heroCloseSuggest();
       var unitText = DB.unitText(rec.dong, rec.floor, rec.unit);
       guideToUnit(rec.unit_code, rec);
-      if (msg) {
-        msg.className = 'hero-msg ok';
-        msg.textContent = unitText + ' · ' + (rec.status === 'CONFIRMED' ? '정식 입주권' :
-          (rec.status === 'REVOKED' ? '회수된 입주권' : '임시 입주권')) + ' — 배치도에서 네 창문이 빛나고 있어요.';
-        msg.hidden = false;
-      }
+      heroMessage(unitText + ' · ' + (rec.status === 'CONFIRMED' ? '정식 입주권' :
+        (rec.status === 'REVOKED' ? '회수된 입주권' : '임시 입주권')) + ' — 배치도에서 네 창문이 빛나고 있어요.', true);
       toast(unitText + '로 안내했습니다.');
-    }).catch(function (err) {
-      var code = DB.errorCode(err);
-      if (msg) {
-        msg.className = 'hero-msg';
-        msg.textContent = code === 'NOT_FOUND'
-          ? '이 아이디로는 아직 입주권이 없어요. 아래 배치도에서 빈 창문을 골라 보세요.'
-          : DB.errorMessage(err);
-        msg.hidden = false;
-      }
-    }).then(function () {
-      if (btn) btn.disabled = false;
+      return rec;
+    }).then(function (rec) {
+      if (heroBtn) heroBtn.disabled = false;
+      return rec;
+    }, function (err) {
+      if (heroBtn) heroBtn.disabled = false;
+      throw err;
     });
+  }
+
+  // 추천 항목 선택 → 입력창 채우고 바로 조회
+  function heroChoose(handle) {
+    if (heroInput) heroInput.value = handle;
+    heroCloseSuggest();
+    return heroLookup(handle);
+  }
+
+  if (heroForm) heroForm.addEventListener('submit', function (e) {
+    e.preventDefault();
+    var raw = heroInput ? heroInput.value : '';
+    heroLookup(raw).catch(function (err) {
+      var code = DB.errorCode(err);
+      if (code !== 'NOT_FOUND' && code !== 'INVALID_HANDLE') {
+        heroMessage(DB.errorMessage(err), false);
+        return;
+      }
+      // 정확 일치가 없으면 부분 일치로 이어 준다 (1건이면 바로 조회, 여러 건이면 목록)
+      var near = heroMatches(raw);
+      if (near.length === 1) {
+        if (heroInput) heroInput.value = near[0].handle;
+        heroLookup(near[0].handle).catch(function () {
+          heroMessage(DB.errorMessage(err), false);
+        });
+        return;
+      }
+      if (near.length > 1) {
+        heroRenderSuggest(raw, '정확한 아이디가 없어요 · 비슷한 ' + near.length + '명 중에서 골라 주세요');
+        return;
+      }
+      heroMessage(code === 'NOT_FOUND'
+        ? '이 아이디로는 아직 입주권이 없어요. 아래 배치도에서 빈 창문을 골라 보세요.'
+        : DB.errorMessage(err), false);
+    });
+  });
+
+  if (heroInput) {
+    heroInput.addEventListener('input', function () {
+      if (heroMsg) { heroMsg.hidden = true; heroMsg.className = 'hero-msg'; }
+      if (heroQuery(heroInput.value).length < HERO_MIN) { heroCloseSuggest(); return; }
+      heroRenderSuggest(heroInput.value);
+    });
+    heroInput.addEventListener('focus', function () {
+      if (heroPanel && heroPanel.hidden && heroQuery(heroInput.value).length >= HERO_MIN) {
+        heroRenderSuggest(heroInput.value);
+      }
+    });
+    heroInput.addEventListener('keydown', function (e) {
+      if (!heroPanel || heroPanel.hidden || !heroList) return;
+      var rows = heroList.children;
+      if (!rows.length) return;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        var n = rows.length;
+        heroActive = e.key === 'ArrowDown' ? (heroActive + 1) % n : (heroActive <= 0 ? n - 1 : heroActive - 1);
+        heroPaintActive();
+      } else if (e.key === 'Enter' && heroActive >= 0) {
+        e.preventDefault();
+        heroChoose(rows[heroActive].dataset.handle);
+      } else if (e.key === 'Escape') {
+        heroCloseSuggest();
+      }
+    });
+  }
+
+  // 바깥을 누르면 추천 목록만 닫기
+  document.addEventListener('pointerdown', function (e) {
+    if (!heroPanel || heroPanel.hidden) return;
+    if (heroWrap && heroWrap.contains(e.target)) return;
+    heroCloseSuggest();
   });
 
   /* ---------------- 안내 봇 ---------------- */

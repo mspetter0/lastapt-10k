@@ -46,11 +46,17 @@
         <div class="progress-fill" id="progress-fill"></div>
       </div>
 
-      <form class="hero-lookup" id="hero-lookup-form" novalidate>
-        <label for="hero-handle">내 호수 찾기</label>
-        <input id="hero-handle" type="text" autocomplete="off" placeholder="@인스타그램 아이디" aria-label="내 호수 찾기 — 인스타그램 아이디" maxlength="31" />
-        <button type="submit" id="hero-lookup-btn">찾기</button>
-      </form>
+      <div class="hero-lookup-wrap">
+        <form class="hero-lookup" id="hero-lookup-form" novalidate>
+          <label for="hero-handle">내 호수 찾기</label>
+          <input id="hero-handle" type="text" autocomplete="off" placeholder="@인스타그램 아이디" aria-label="내 호수 찾기 — 인스타그램 아이디" maxlength="31" role="combobox" aria-autocomplete="list" aria-controls="hero-suggest" aria-expanded="false" />
+          <button type="submit" id="hero-lookup-btn">찾기</button>
+        </form>
+        <div class="hero-suggest" id="hero-suggest" hidden>
+          <p class="hs-head" id="hero-suggest-head"></p>
+          <ul class="hs-list" id="hero-suggest-list" role="listbox" aria-label="입주자 아이디 추천"></ul>
+        </div>
+      </div>
       <p class="hero-msg" id="hero-msg" role="status" hidden></p>
     </div>
     <div class="hero-art" aria-hidden="true">

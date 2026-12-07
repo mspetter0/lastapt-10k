@@ -13,6 +13,7 @@
   5) CSV 내보내기
   6) 회수(REVOKED) → 빈 호수 복원 → 조회 불가
   7) 모바일 390×844 / PC 1440×900 레이아웃 겹침 0, 가로 넘침 0
+  8) 내 호수 찾기 부분 검색(자동완성) — 이름·역할 일부, 탭/키보드 선택, 정확 일치 없을 때 안내
 """
 import argparse
 import os
@@ -685,6 +686,175 @@ def run_admin_mobile_layout(pw, base, backend):
     browser.close()
 
 
+def run_suggest(pw, base, backend):
+    """내 호수 찾기 · 부분 검색(자동완성) — 이름/역할 일부만으로 찾기."""
+    print('\n=== [%s] 내 호수 찾기 부분 검색 ===' % backend)
+    tag = '[%s] ' % backend
+    browser = pw.chromium.launch(args=['--no-sandbox'])
+    ctx = browser.new_context(viewport={'width': 390, 'height': 844})
+    ctx.route('https://cdn.jsdelivr.net/**', lambda route: route.abort())
+    page = ctx.new_page()
+    page.on('dialog', lambda d: d.accept())
+    CSS = ('.hero-lookup-wrap', '.hero-suggest', '.hero-msg', '.hero-counter')
+
+    # 검증용 입주자 2명 (C동 78층 1호 정식 / 2호 임시 대기)
+    open_index(page, base, backend)
+    seeded = page.evaluate("""async () => {
+        const a = await DB.apply({dong:'C', floor:78, unit:1, handle:'@suggest_lim', role:'빵집 사장'});
+        const b = await DB.apply({dong:'C', floor:78, unit:2, handle:'@suggest_lim2', role:'바리스타'});
+        await DB.adminLogin('lastapt1010');
+        const ok = await DB.adminApprove([a.id]);
+        return {a: a.handle, b: b.handle, approved: ok.length};
+    }""")
+    check(tag + '부분 검색용 입주자 시드 2명', bool(seeded) and seeded['approved'] == 1, seeded)
+
+    open_index(page, base, backend)
+    page.fill('#search-input', '')
+    page.wait_for_timeout(150)
+
+    # 2글자 이상 → 입력창 바로 아래 추천
+    page.fill('#hero-handle', 'SUG')
+    page.wait_for_selector('.hero-suggest-item', timeout=10000)
+    rows = page.locator('.hero-suggest-item').count()
+    texts = page.eval_on_selector_all('.hero-suggest-item', 'els => els.map(e => e.innerText)')
+    check(tag + '2글자 입력 시 추천 목록 표시', page.is_visible('#hero-suggest') and rows == 2, rows)
+    check(tag + '대소문자·@ 무관 부분 일치', any('@suggest_lim' in t for t in texts), texts)
+    check(tag + '추천 행에 동·층·호수 표시', all('C동 78층' in t for t in texts), texts)
+    badges = page.eval_on_selector_all('.hero-suggest-item .hs-badge', 'els => els.map(e => e.textContent.trim())')
+    check(tag + '정식/대기 뱃지 구분', sorted(badges) == ['대기', '정식'], badges)
+
+    page.fill('#hero-handle', 's')
+    page.wait_for_timeout(200)
+    check(tag + '1글자에서는 추천 없음', not page.is_visible('#hero-suggest'))
+
+    # 역할명 일부로도 찾기
+    page.fill('#hero-handle', '빵집')
+    page.wait_for_selector('.hero-suggest-item', timeout=10000)
+    role_rows = page.locator('.hero-suggest-item').count()
+    check(tag + '역할명 일부로도 찾기', role_rows == 1 and '@suggest_lim' in page.inner_text('.hero-suggest-item'),
+          page.inner_text('.hero-suggest-item').replace('\n', ' | '))
+
+    # 탭 → 입력창 완성 + 즉시 조회 + 배치도 이동
+    page.locator('.hero-suggest-item').first.click()
+    page.wait_for_selector('#hero-msg:not([hidden])', timeout=10000)
+    check(tag + '추천 항목 탭 → 입력창 자동 완성', page.input_value('#hero-handle') == '@suggest_lim',
+          page.input_value('#hero-handle'))
+    check(tag + '추천 항목 탭 → 바로 조회', 'C동 78층 1호' in page.inner_text('#hero-msg'), page.inner_text('#hero-msg'))
+    check(tag + '추천 항목 탭 → 배치도 이동', 'C동' in page.inner_text('#tower-title'), page.inner_text('#tower-title'))
+    check(tag + '선택 후 목록 닫힘', not page.is_visible('#hero-suggest'))
+
+    # 찾기 버튼 · 정확 일치가 없어도 부분 일치 1건이면 바로 열림
+    page.fill('#hero-handle', '바리스타')
+    page.click('#hero-lookup-btn')
+    page.wait_for_function(
+        "() => { const m = document.getElementById('hero-msg'); return m && !m.hidden && m.textContent.indexOf('C동 78층 2호') !== -1; }",
+        timeout=15000)
+    check(tag + '부분 일치 1건이면 찾기로 바로 조회', 'C동 78층 2호' in page.inner_text('#hero-msg'), page.inner_text('#hero-msg'))
+    check(tag + '헛도는 「없어요」 문구 없음', '없어요' not in page.inner_text('#hero-msg'), page.inner_text('#hero-msg'))
+
+    # 찾기 버튼 · 부분 일치 여러 건이면 추천 목록으로
+    page.fill('#hero-handle', 'suggest')
+    page.click('#hero-lookup-btn')
+    try:
+        page.wait_for_function(
+            "() => { const h = document.getElementById('hero-suggest-head'); return h && h.textContent.indexOf('골라') !== -1; }",
+            timeout=8000)
+    except Exception:
+        pass
+    multi_rows = page.locator('.hero-suggest-item').count()
+    head = page.inner_text('#hero-suggest-head')
+    check(tag + '부분 일치 여러 건이면 추천 목록 안내', multi_rows == 2 and '골라' in head, head)
+
+    # 키보드 ↓ · Enter 로도 선택
+    page.fill('#hero-handle', 'suggest')
+    page.wait_for_selector('.hero-suggest-item', timeout=10000)
+    page.press('#hero-handle', 'ArrowDown')
+    page.wait_for_timeout(150)
+    check(tag + '키보드 ↓ 로 추천 선택', page.get_attribute('.hero-suggest-item >> nth=0', 'aria-selected') == 'true',
+          page.get_attribute('.hero-suggest-item >> nth=0', 'aria-selected'))
+    page.press('#hero-handle', 'Enter')
+    page.wait_for_function(
+        "() => { const m = document.getElementById('hero-msg'); return m && !m.hidden && m.textContent.indexOf('C동 78층 1호') !== -1; }",
+        timeout=15000)
+    check(tag + 'Enter 로 선택 항목 조회', 'C동 78층 1호' in page.inner_text('#hero-msg'), page.inner_text('#hero-msg'))
+
+    # 정확 일치가 있으면 그대로 (대기 입주권)
+    page.fill('#hero-handle', '@suggest_lim2')
+    page.click('#hero-lookup-btn')
+    page.wait_for_function(
+        "() => { const m = document.getElementById('hero-msg'); return m && !m.hidden && m.textContent.indexOf('C동 78층 2호') !== -1; }",
+        timeout=15000)
+    check(tag + '정확 일치 우선 · 임시 입주권 안내', '임시 입주권' in page.inner_text('#hero-msg'), page.inner_text('#hero-msg'))
+
+    # Esc / 바깥 클릭으로 닫기
+    page.fill('#hero-handle', 'sug')
+    page.wait_for_selector('.hero-suggest-item', timeout=10000)
+    page.press('#hero-handle', 'Escape')
+    page.wait_for_timeout(150)
+    check(tag + 'Esc 로 추천 목록 닫기', not page.is_visible('#hero-suggest'))
+    page.fill('#hero-handle', 'sug')
+    page.wait_for_selector('.hero-suggest-item', timeout=10000)
+    page.click('.hero-counter')
+    page.wait_for_timeout(200)
+    check(tag + '바깥 클릭 시 목록 닫힘', not page.is_visible('#hero-suggest'))
+
+    # 목록이 열린 상태의 레이아웃 (모바일)
+    page.fill('#hero-handle', 'sug')
+    page.wait_for_selector('.hero-suggest-item', timeout=10000)
+    box = page.evaluate("""() => {
+        const p = document.getElementById('hero-suggest').getBoundingClientRect();
+        return {left: Math.round(p.left), right: Math.round(p.right), vw: window.innerWidth,
+                sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth};
+    }""")
+    check(tag + '추천 목록 화면 밖으로 넘치지 않음', box['left'] >= -1 and box['right'] <= box['vw'] + 1
+          and box['sw'] <= box['cw'] + 1, box)
+    check_layout(page, CSS, '[%s] 모바일 추천 목록 열림' % backend)
+    shot(page, 'mobile-suggest-%s' % backend)
+
+    # PC 폭에서도 목록이 카드 안에 머문다
+    page.set_viewport_size({'width': 1440, 'height': 900})
+    page.fill('#hero-handle', 'sug')
+    page.wait_for_selector('.hero-suggest-item', timeout=10000)
+    desk = page.evaluate("""() => {
+        const p = document.getElementById('hero-suggest').getBoundingClientRect();
+        const h = document.querySelector('.hero-copy').getBoundingClientRect();
+        return {right: Math.round(p.right), heroRight: Math.round(h.right),
+                sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth};
+    }""")
+    check(tag + 'PC 추천 목록 폭 유지', desk['right'] <= desk['heroRight'] + 1 and desk['sw'] <= desk['cw'] + 1, desk)
+    shot(page, 'desktop-suggest-%s' % backend)
+    page.set_viewport_size({'width': 390, 'height': 844})
+
+    # 회수된 입주자는 추천에서 제외
+    page.evaluate("""async () => {
+        await DB.adminLogin('lastapt1010');
+        const list = await DB.adminList('ALL');
+        const t = list.find(u => u.handle === '@suggest_lim2');
+        await DB.adminRevoke([t.id], 'revoke');
+    }""")
+    open_index(page, base, backend)
+    page.fill('#hero-handle', 'suggest')
+    page.wait_for_selector('.hero-suggest-item', timeout=10000)
+    left_text = page.inner_text('#hero-suggest-list')
+    check(tag + '회수된 입주자는 추천에서 제외',
+          page.locator('.hero-suggest-item').count() == 1 and 'lim2' not in left_text, left_text.replace('\n', ' | '))
+
+    # 테스트 데이터 정리
+    page.evaluate("""async () => {
+        await DB.adminLogin('lastapt1010');
+        const list = await DB.adminList('ALL');
+        const ids = list.filter(u => (u.handle || '').indexOf('@suggest_lim') === 0).map(u => u.id);
+        await DB.adminRevoke(ids, 'clear');
+    }""")
+    open_index(page, base, backend)
+    check(tag + '부분 검색 테스트 데이터 정리', page.inner_text('#confirmed-count').strip() == '0'
+          and page.inner_text('#pending-count').strip() == '0',
+          page.inner_text('#confirmed-count') + ' / ' + page.inner_text('#pending-count'))
+
+    ctx.close()
+    browser.close()
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--backend', default='all', choices=['all', 'mock', 'local'])
@@ -701,6 +871,7 @@ def main():
                 run_flow(pw, base, backend)
                 run_desktop(pw, base, backend)
                 run_admin_mobile_layout(pw, base, backend)
+                run_suggest(pw, base, backend)
 
     total = len(RESULTS)
     failed = [r for r in RESULTS if not r[1]]

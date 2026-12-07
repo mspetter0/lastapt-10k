@@ -729,6 +729,8 @@ body.is-loading .stats-card, body.is-loading .tower-card, body.is-loading .feed-
 .hero-counter .count-total { font-size: 12px; }
 .hero-counter .count-total b { color: var(--text); }
 .hero-progress { height: 6px; margin: 7px 0 0; }
+.hero-lookup-wrap { position: relative; max-width: 430px; margin-top: 11px; }
+.hero-lookup-wrap .hero-lookup { margin-top: 0; max-width: none; }
 .hero-lookup { display: flex; align-items: center; gap: 6px; margin-top: 11px; max-width: 430px; }
 .hero-lookup label { font-size: 11.5px; color: var(--muted); white-space: nowrap; }
 .hero-lookup input {
@@ -745,6 +747,51 @@ body.is-loading .stats-card, body.is-loading .tower-card, body.is-loading .feed-
 .hero-lookup button:hover { filter: brightness(1.07); }
 .hero-msg { margin-top: 7px; font-size: 11.5px; color: #fca5a5; }
 .hero-msg.ok { color: #6ee7b7; }
+
+/* 내 호수 찾기 · 부분 검색(자동완성) */
+.hero-suggest {
+  position: absolute; z-index: 40; left: 0; right: 0; top: calc(100% + 6px);
+  padding: 5px; border-radius: 12px;
+  background: #131a2b; border: 1px solid rgba(148, 163, 184, 0.3);
+  box-shadow: 0 20px 44px rgba(2, 6, 23, 0.66);
+  max-height: min(330px, 60vh); overflow-y: auto; -webkit-overflow-scrolling: touch;
+}
+.hero-suggest .hs-head {
+  margin: 1px 2px 5px; padding: 2px 7px;
+  font-size: 11px; font-weight: 700; letter-spacing: 0.01em; color: #cbd5e1;
+}
+.hero-suggest .hs-list { margin: 0; padding: 0; list-style: none; }
+.hero-suggest-item {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto;
+  column-gap: 10px; row-gap: 2px; align-content: center;
+  min-height: 50px; padding: 8px 10px; border-radius: 9px;
+  border: 1px solid transparent; cursor: pointer;
+}
+.hero-suggest-item + .hero-suggest-item { margin-top: 2px; }
+.hero-suggest-item:hover,
+.hero-suggest-item.active { background: rgba(251, 191, 36, 0.11); border-color: rgba(251, 191, 36, 0.38); }
+.hero-suggest-item .hs-handle {
+  grid-column: 1; grid-row: 1; min-width: 0;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 13.5px; font-weight: 700; color: #fcd34d;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.hero-suggest-item .hs-meta {
+  grid-column: 1; grid-row: 2; min-width: 0;
+  font-size: 11.5px; font-weight: 600; color: #cbd5e1;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.hero-suggest-item .hs-badge {
+  grid-column: 2; grid-row: 1 / span 2; align-self: center;
+  font-size: 10.5px; font-weight: 800; padding: 3px 7px; border-radius: 999px; white-space: nowrap;
+}
+.hero-suggest-item .hs-badge.ok { color: #fde68a; background: rgba(251, 191, 36, 0.16); border: 1px solid rgba(251, 191, 36, 0.45); }
+.hero-suggest-item .hs-badge.wait { color: #6ee7b7; background: rgba(52, 211, 153, 0.14); border: 1px solid rgba(52, 211, 153, 0.42); }
+@media (max-width: 560px) {
+  .hero-suggest-item { min-height: 52px; padding: 9px 10px; }
+  .hero-suggest-item .hs-handle { font-size: 14px; }
+  .hero-suggest-item .hs-meta { font-size: 12px; }
+}
 
 /* 새 순서: 배치도를 첫 화면에 */
 .mystery-bar { margin-top: 4px; }
