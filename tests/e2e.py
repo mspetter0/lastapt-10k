@@ -52,10 +52,12 @@ def check(name, cond, detail=''):
 
 
 @contextmanager
-def local_server(port, data_path):
+def local_server(port, data_path, extra_env=None):
     env = os.environ.copy()
     env['LASTAPT_DATA'] = str(data_path)
     env['PORT'] = str(port)
+    if extra_env:
+        env.update(extra_env)
     proc = subprocess.Popen(
         [sys.executable, str(ROOT / 'server' / 'local_server.py'), '--port', str(port)],
         env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -928,6 +930,211 @@ def run_suggest(pw, base, backend):
     browser.close()
 
 
+def shot_view(page, name):
+    """모바일 화면 그대로(스크롤 없이) 캡처 — 모달 가독성 확인용"""
+    path = SHOTS / (name + '.png')
+    page.screenshot(path=str(path))
+    return str(path)
+
+
+def modal_box(page, selector):
+    return page.evaluate("""(sel) => {
+        const el = document.querySelector(sel);
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        return {top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left),
+                right: Math.round(r.right), w: Math.round(r.width), h: Math.round(r.height),
+                scrollH: el.scrollHeight, clientH: el.clientHeight,
+                vw: window.innerWidth, vh: window.innerHeight,
+                sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth};
+    }""", selector)
+
+
+def run_defense(pw, base, defense_base, backends):
+    """중복 신청 방어 — 1) 기기(브라우저) 중복 차단 + 회수 후 재신청 2) 같은 IP 연속 신청 제한."""
+    for backend in backends:
+        print('\n=== [%s] 중복 신청 방어 ===' % backend)
+        tag = '[%s] ' % backend
+        # local 은 전용 서버(기본 한도 3)로 실제 IP 제한을 검증한다.
+        st = defense_base if backend == 'local' else base
+        browser = pw.chromium.launch(args=['--no-sandbox'])
+        ctx = browser.new_context(viewport={'width': 390, 'height': 844})
+        ctx.route('https://cdn.jsdelivr.net/**', lambda route: route.abort())
+        page = ctx.new_page()
+        page.on('dialog', lambda d: d.accept())
+
+        # ---------- 1) 기기 중복 차단 ----------
+        open_index(page, st, backend)
+        apply_unit(page, 1, '@def_one', '경비원 / 손전등')
+        page.wait_for_selector('#card-modal.open', timeout=15000)
+        page.click('#card-modal .icon-btn')
+        page.wait_for_selector('#card-modal.open', state='hidden')
+        check(tag + '방어 · 첫 신청은 정상 발급', page.inner_text('#pending-count').strip() == '1',
+              page.inner_text('#pending-count'))
+
+        apply_unit(page, 2, '@def_two', '요리사 / 냄비')
+        page.wait_for_selector('#device-block-modal.open', timeout=10000)
+        block_text = page.inner_text('#device-block-modal')
+        check(tag + '같은 기기에서 다른 아이디 → 안내 모달로 차단',
+              '이미 이 기기에서' in block_text and '한 번만' in block_text,
+              block_text.replace('\n', ' | ')[:120])
+        check(tag + '차단 모달에 기존 신청 세대 표시', 'A동 100층 1호' in block_text and '임시 입주권 대기' in block_text,
+              block_text.replace('\n', ' | ')[:120])
+        check(tag + '차단되어 새 신청이 만들어지지 않음 (대기 1건 유지)',
+              page.inner_text('#pending-count').strip() == '1', page.inner_text('#pending-count'))
+        box = modal_box(page, '#device-block-modal .alert-modal')
+        check(tag + '모바일에서 기기 차단 모달이 화면 안에 모두 보임',
+              box and box['top'] >= 0 and box['bottom'] <= box['vh'] and box['left'] >= 0
+              and box['right'] <= box['vw'] and box['scrollH'] <= box['clientH'] + 1,
+              box)
+        shot_view(page, 'defense-device-block-%s' % backend)
+
+        page.click('#device-block-show')
+        page.wait_for_selector('#card-modal.open', timeout=10000)
+        check(tag + '차단 모달의 「내 입주권 보기」로 기존 카드 열림',
+              'A동 100층 1호' in page.inner_text('#card-sub'), page.inner_text('#card-sub'))
+        page.click('#card-modal .icon-btn')
+        page.wait_for_selector('#card-modal.open', state='hidden')
+
+        # 같은 아이디로 다시 신청하면 기존처럼 "이미 신청한 세대" 안내 (기기 차단보다 자세한 안내 유지)
+        apply_unit(page, 2, '@def_one', '다른 역할')
+        page.wait_for_selector('#apply-error:not([hidden])', timeout=10000)
+        check(tag + '같은 아이디는 기존 중복 안내 그대로', '이미 신청한 세대가 있어요' in page.inner_text('#apply-error'),
+              page.inner_text('#apply-error').replace('\n', ' | ')[:100])
+        page.click('#apply-modal .icon-btn')
+
+        # ---------- 2) 회수 후에는 다시 신청할 수 있다 ----------
+        page.evaluate("""async () => {
+            await DB.adminLogin('lastapt1010');
+            const list = await DB.adminList('ALL');
+            const t = list.find(u => u.handle === '@def_one');
+            await DB.adminRevoke([t.id], 'revoke');
+        }""")
+        open_index(page, st, backend)
+        wait_text(page, '#pending-count', '0')
+        cell(page, 2).click()
+        page.wait_for_selector('#apply-modal.open')
+        check(tag + '회수된 기기 기록 → 재신청 가능 안내',
+              page.is_visible('#prev-app-note') and '회수' in page.inner_text('#prev-app-note'),
+              page.inner_text('#prev-app-note') if page.is_visible('#prev-app-note') else 'hidden')
+        page.fill('#inp-handle', '@def_two')
+        page.fill('#inp-role', '요리사 / 냄비')
+        page.click('#btn-apply')
+        page.wait_for_selector('#card-modal.open', timeout=15000)
+        check(tag + '회수 뒤에는 새 아이디로 재신청 허용', 'A동 100층 2호' in page.inner_text('#card-sub'),
+              page.inner_text('#card-sub'))
+        page.click('#card-modal .icon-btn')
+        page.wait_for_selector('#card-modal.open', state='hidden')
+
+        # ---------- 3) 같은 IP 연속 신청 제한 ----------
+        if backend == 'mock':
+            # mock 은 브라우저 안에서 같은 규칙을 흉내 낸다. 이미 3건 신청한 상태를 만들어 검증.
+            page.evaluate("""() => {
+                const now = Date.now();
+                localStorage.setItem('lastapt10k.ip.v1', JSON.stringify([
+                    new Date(now - 30 * 60000).toISOString(),
+                    new Date(now - 60 * 60000).toISOString(),
+                    new Date(now - 90 * 60000).toISOString()
+                ]));
+                localStorage.removeItem('lastapt10k.myapp.v1');
+            }""")
+            open_index(page, st, backend)
+            q = page.evaluate('() => DB.quota()')
+            check(tag + 'IP 한도 현황 API (mock · 3/24시간)',
+                  q.get('limit') == 3 and q.get('used') == 3 and q.get('remaining') == 0, q)
+            before_pending = page.inner_text('#pending-count').strip()
+            apply_unit(page, 5, '@def_five', '청소부 / 걸레')
+            page.wait_for_selector('#ip-limit-modal.open', timeout=10000)
+            ip_text = page.inner_text('#ip-limit-modal')
+            check(tag + 'IP 한도 초과 → 안내 모달', '같은 인터넷' in ip_text and '24시간' in ip_text,
+                  ip_text.replace('\n', ' | ')[:120])
+            check(tag + 'IP 한도 모달이 신청을 막음 (새 대기 없음)',
+                  page.inner_text('#pending-count').strip() == before_pending,
+                  '%s → %s' % (before_pending, page.inner_text('#pending-count').strip()))
+            check(tag + 'IP 한도 안내와 함께 신청 창은 닫힘', not page.is_visible('#apply-modal'))
+            box = modal_box(page, '#ip-limit-modal .alert-modal')
+            check(tag + '모바일에서 IP 한도 모달이 화면 안에 모두 보임',
+                  box and box['top'] >= 0 and box['bottom'] <= box['vh'] and box['left'] >= 0
+                  and box['right'] <= box['vw'] and box['scrollH'] <= box['clientH'] + 1, box)
+            shot_view(page, 'defense-ip-limit-%s' % backend)
+            page.click('#ip-limit-modal [data-close]')
+            page.wait_for_selector('#ip-limit-modal.open', state='hidden')
+            # 한도에 걸려도 기존 입주권 조회는 가능해야 한다
+            page.fill('#hero-handle', '@def_two')
+            page.click('#hero-lookup-btn')
+            page.wait_for_selector('#hero-msg:not([hidden])', timeout=10000)
+            check(tag + '한도 초과 후에도 기존 입주권 조회 가능', 'A동 100층 2호' in page.inner_text('#hero-msg'),
+                  page.inner_text('#hero-msg'))
+        else:
+            # 같은 와이파이(IP)를 쓰는 기기 3대가 신청 → 4번째 기기는 같은 IP라 차단
+            FAM_IP = '7.7.7.1'
+            for i, unit_no in enumerate([3, 4, 5], start=1):
+                c = browser.new_context(viewport={'width': 390, 'height': 844},
+                                        extra_http_headers={'X-Forwarded-For': FAM_IP})
+                c.route('https://cdn.jsdelivr.net/**', lambda route: route.abort())
+                p = c.new_page()
+                p.on('dialog', lambda d: d.accept())
+                open_index(p, st, 'local')
+                apply_unit(p, unit_no, '@fam_%d' % i, '가족%d / 짐' % i)
+                p.wait_for_selector('#card-modal.open', timeout=15000)
+                p.click('#card-modal .icon-btn')
+                p.wait_for_selector('#card-modal.open', state='hidden')
+                p.close()
+                c.close()
+
+            c = browser.new_context(viewport={'width': 390, 'height': 844},
+                                    extra_http_headers={'X-Forwarded-For': FAM_IP})
+            c.route('https://cdn.jsdelivr.net/**', lambda route: route.abort())
+            p = c.new_page()
+            p.on('dialog', lambda d: d.accept())
+            open_index(p, st, 'local')
+            q = p.evaluate('() => DB.quota()')
+            check(tag + 'IP 한도 현황 API (local · 3/24시간)',
+                  q.get('limit') == 3 and q.get('used') == 3 and q.get('ip') == FAM_IP, q)
+            before_pending = p.inner_text('#pending-count').strip()
+            apply_unit(p, 6, '@fam_4', '가족4 / 짐')
+            p.wait_for_selector('#ip-limit-modal.open', timeout=15000)
+            ip_text = p.inner_text('#ip-limit-modal')
+            check(tag + '같은 IP 4번째 신청 차단',
+                  '같은 인터넷' in ip_text and '3' in ip_text, ip_text.replace('\n', ' | ')[:140])
+            check(tag + '안내에 접속 IP 표시', FAM_IP in ip_text, ip_text.replace('\n', ' | ')[:140])
+            check(tag + '차단되어 서버에 새 신청 없음', p.inner_text('#pending-count').strip() == before_pending,
+                  '%s → %s' % (before_pending, p.inner_text('#pending-count').strip()))
+            check(tag + 'IP 한도 안내와 함께 신청 창은 닫힘', not p.is_visible('#apply-modal'))
+            box = modal_box(p, '#ip-limit-modal .alert-modal')
+            check(tag + '모바일에서 IP 한도 모달이 화면 안에 모두 보임',
+                  box and box['top'] >= 0 and box['bottom'] <= box['vh'] and box['left'] >= 0
+                  and box['right'] <= box['vw'] and box['scrollH'] <= box['clientH'] + 1, box)
+            shot_view(p, 'defense-ip-limit-local')
+            # 한도에 걸려도 조회는 가능
+            p.click('#ip-limit-modal [data-close]')
+            p.wait_for_selector('#ip-limit-modal.open', state='hidden')
+            p.fill('#hero-handle', '@fam_1')
+            p.click('#hero-lookup-btn')
+            p.wait_for_selector('#hero-msg:not([hidden])', timeout=10000)
+            check(tag + '한도 초과 후에도 기존 입주권 조회 가능', 'A동 100층 3호' in p.inner_text('#hero-msg'),
+                  p.inner_text('#hero-msg'))
+            p.close()
+            c.close()
+
+            # 다른 IP(다른 회선)는 영향 없음
+            c = browser.new_context(viewport={'width': 390, 'height': 844},
+                                    extra_http_headers={'X-Forwarded-For': '7.7.7.2'})
+            c.route('https://cdn.jsdelivr.net/**', lambda route: route.abort())
+            p = c.new_page()
+            p.on('dialog', lambda d: d.accept())
+            open_index(p, st, 'local')
+            apply_unit(p, 7, '@fam_other', '다른 회선 / 우산')
+            p.wait_for_selector('#card-modal.open', timeout=15000)
+            check(tag + '다른 IP 는 한도와 무관하게 신청 가능', 'A동 100층 7호' in p.inner_text('#card-sub'),
+                  p.inner_text('#card-sub'))
+            p.close()
+            c.close()
+
+        ctx.close()
+        browser.close()
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--backend', default='all', choices=['all', 'mock', 'local'])
@@ -937,14 +1144,20 @@ def main():
     backends = ['mock', 'local'] if args.backend == 'all' else [args.backend]
     tmpdir = tempfile.mkdtemp(prefix='lastapt-e2e-')
 
-    with local_server(args.port, os.path.join(tmpdir, 'data.json')) as base:
-        print('서버:', base)
+    # 기존 시나리오는 여러 번 신청하므로 IP 한도를 넉넉히 둔다.
+    # 실제 기본값(3/24h) 제한은 아래 두 번째 서버(defense)에서 검증한다.
+    with local_server(args.port, os.path.join(tmpdir, 'data.json'),
+                      extra_env={'LASTAPT_IP_LIMIT': '1000'}) as base, \
+         local_server(args.port + 1, os.path.join(tmpdir, 'defense.json'),
+                      extra_env={'LASTAPT_IP_LIMIT': '3'}) as defense_base:
+        print('서버:', base, '· 방어 테스트 서버:', defense_base)
         with sync_playwright() as pw:
             for backend in backends:
                 run_flow(pw, base, backend)
                 run_desktop(pw, base, backend)
                 run_admin_mobile_layout(pw, base, backend)
                 run_suggest(pw, base, backend)
+            run_defense(pw, base, defense_base, backends)
 
     total = len(RESULTS)
     failed = [r for r in RESULTS if not r[1]]

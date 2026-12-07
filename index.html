@@ -380,6 +380,7 @@
       <button class="icon-btn" type="button" data-close="apply-modal" aria-label="닫기">✕</button>
     </div>
     <div class="grade-banner" id="apply-grade">ROYAL · 로열층</div>
+    <p class="prev-note" id="prev-app-note" hidden></p>
     <form id="apply-form" novalidate>
       <div class="field">
         <label for="inp-handle">인스타그램 아이디 <span class="req">필수</span></label>
@@ -412,6 +413,42 @@
     <p class="alert-example">예: 경찰 / 권총 · 옥상 삼겹살집 사장 / 불판 50개</p>
     <div class="modal-actions">
       <button class="btn btn-save" type="button" id="role-required-ok">확인</button>
+    </div>
+  </div>
+</div>
+
+<!-- 기기 중복 신청 안내 창 (이 브라우저에서 이미 신청한 경우) -->
+<div class="modal-bg alert" id="device-block-modal" role="alertdialog" aria-modal="true" aria-labelledby="device-block-title" aria-describedby="device-block-desc">
+  <div class="modal alert-modal">
+    <div class="alert-icon" aria-hidden="true">🏢</div>
+    <h3 id="device-block-title">이미 이 기기에서 신청했어요</h3>
+    <p class="alert-desc" id="device-block-desc">
+      이 브라우저로는 <b id="device-block-unit">A동 100층 1호</b><br />
+      (<span id="device-block-status">임시 입주권 대기</span>)에 이미 신청을 마쳤어요.<br />
+      한 기기에서는 한 번만 새로 신청할 수 있습니다.
+    </p>
+    <p class="alert-example" id="device-block-note">기존 입주권은 <b>내 입주권</b>에서 그대로 확인할 수 있어요. 신청이 회수·취소되면 다시 신청할 수 있고, 가족이 같은 기기를 쓴다면 @lastapt_10k로 알려 주세요.</p>
+    <div class="modal-actions">
+      <button class="btn btn-cancel" type="button" data-close="device-block-modal">닫기</button>
+      <button class="btn btn-save" type="button" id="device-block-show">내 입주권 보기</button>
+    </div>
+  </div>
+</div>
+
+<!-- 같은 IP 연속 신청 초과 안내 창 -->
+<div class="modal-bg alert" id="ip-limit-modal" role="alertdialog" aria-modal="true" aria-labelledby="ip-limit-title" aria-describedby="ip-limit-desc">
+  <div class="modal alert-modal">
+    <div class="alert-icon warn" aria-hidden="true">!</div>
+    <h3 id="ip-limit-title">잠시 후 다시 신청할 수 있어요</h3>
+    <p class="alert-desc" id="ip-limit-desc">
+      같은 인터넷에서 최근 24시간 동안 신청이 <b id="ip-limit-used">여러</b>건 완료되어,<br />
+      지금은 새 신청을 받을 수 없어요.<br />
+      <span class="ip-detail" id="ip-limit-detail" hidden></span>
+    </p>
+    <p class="alert-example">이미 받은 입주권은 <b>내 입주권</b>에서 언제든 확인할 수 있어요. 가족·친구와 같은 와이파이를 쓴다면 운영자(@lastapt_10k)에게 알려 주세요.</p>
+    <div class="modal-actions">
+      <button class="btn btn-cancel" type="button" data-close="ip-limit-modal">닫기</button>
+      <button class="btn btn-save" type="button" id="ip-limit-show">내 입주권 보기</button>
     </div>
   </div>
 </div>

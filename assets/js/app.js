@@ -72,8 +72,130 @@
     document.body.style.overflow = '';
   }
   function closeAllModals() {
-    ['apply-modal', 'card-modal', 'lookup-modal'].forEach(closeModal);
+    ['apply-modal', 'card-modal', 'lookup-modal', 'device-block-modal', 'ip-limit-modal'].forEach(closeModal);
   }
+
+  /* ---------------- 기기(브라우저) 중복 신청 방지 ---------------- */
+  // 같은 브라우저에서 이미 신청을 마쳤으면, 다른 아이디로 또 신청하지 못하게 막는다.
+  // 기존 신청이 회수·삭제되면 기록이 무효가 되어 다시 신청할 수 있다.
+  var DEVICE_KEY = 'lastapt10k.device.v1';
+  var MYAPP_KEY = 'lastapt10k.myapp.v1';
+
+  function deviceId() {
+    try {
+      var v = window.localStorage.getItem(DEVICE_KEY);
+      if (!v) {
+        v = 'dev_' + (window.crypto && window.crypto.randomUUID
+          ? window.crypto.randomUUID()
+          : Date.now().toString(36) + Math.random().toString(36).slice(2, 12));
+        window.localStorage.setItem(DEVICE_KEY, v);
+      }
+      return v;
+    } catch (e) { return ''; }
+  }
+
+  function myApplication() {
+    try {
+      var rec = JSON.parse(window.localStorage.getItem(MYAPP_KEY) || 'null');
+      return rec && rec.unit_code && rec.handle ? rec : null;
+    } catch (e) { return null; }
+  }
+
+  function saveMyApplication(rec) {
+    try {
+      window.localStorage.setItem(MYAPP_KEY, JSON.stringify({
+        device: deviceId(),
+        id: rec.id || '', unit_code: rec.unit_code,
+        dong: rec.dong, floor: rec.floor, unit: rec.unit,
+        handle: rec.handle, status: rec.status || 'PENDING',
+        resident_no: rec.resident_no || null,
+        saved_at: new Date().toISOString()
+      }));
+    } catch (e) { /* 저장 공간 부족 등 — 서버 쪽 제한은 그대로 동작 */ }
+  }
+
+  function clearMyApplication() {
+    try { window.localStorage.removeItem(MYAPP_KEY); } catch (e) { }
+  }
+
+  // 이 기기에 남은 신청 기록 — 아직 살아 있을 때만 돌려준다.
+  function currentDeviceApplication() {
+    var rec = myApplication();
+    if (!rec) return Promise.resolve(null);
+    var live = state.units[rec.unit_code];
+    if (live && live.status !== 'REVOKED') {
+      return Promise.resolve(Object.assign({}, rec, { status: live.status, resident_no: live.resident_no }));
+    }
+    if (!state.loading) return Promise.resolve(null);
+    // 명부를 아직 못 받았으면 서버에 직접 물어본다.
+    return DB.lookup(rec.handle).then(function (found) {
+      if (found && found.status !== 'REVOKED' && found.dong != null) {
+        return Object.assign({}, rec, found);
+      }
+      return null;
+    }).catch(function () { return null; });
+  }
+
+  function openDeviceBlock(rec) {
+    var unitEl = $('device-block-unit');
+    var stateEl = $('device-block-status');
+    var showBtn = $('device-block-show');
+    if (unitEl) unitEl.textContent = DB.unitText(rec.dong, rec.floor, rec.unit);
+    if (stateEl) stateEl.textContent = STATUS_TEXT[rec.status] || '신청 완료';
+    if (showBtn) {
+      showBtn.onclick = function () {
+        closeAlert('device-block-modal');
+        closeModal('apply-modal');
+        showCard(rec);
+      };
+    }
+    openModal('device-block-modal');
+  }
+
+  // 알림 창을 닫아도 뒤의 신청 모달은 스크롤을 계속 잠그도록
+  function closeAlert(id) {
+    closeModal(id);
+    var applyEl = $('apply-modal');
+    if (applyEl && applyEl.classList.contains('open')) document.body.style.overflow = 'hidden';
+  }
+
+  /* ---------------- 같은 IP 연속 신청 초과 안내 ---------------- */
+  function openIpLimit() {
+    var usedEl = $('ip-limit-used');
+    var limitEl = $('ip-limit-limit');
+    var ipEl = $('ip-limit-ip');
+    var detail = $('ip-limit-detail');
+    if (usedEl) usedEl.textContent = '여러';
+    if (limitEl) limitEl.textContent = '3';
+    if (ipEl) ipEl.textContent = '';
+    if (detail) detail.hidden = true;
+    openModal('ip-limit-modal');
+    DB.quota().then(function (q) {
+      if (!q || !q.limit) return;
+      if (usedEl) usedEl.textContent = String(q.used == null ? q.limit : q.used);
+      if (limitEl) limitEl.textContent = String(q.limit);
+      if (detail) {
+        if (q.ip) {
+          detail.textContent = '접속 IP ' + q.ip + ' · 최근 24시간 한도 ' + q.limit + '건';
+          detail.hidden = false;
+        }
+      }
+      if (ipEl) ipEl.textContent = q.ip || '';
+    }).catch(function () { /* 안내 문구만 유지 */ });
+  }
+
+  var ipLimitShow = $('ip-limit-show');
+  if (ipLimitShow) ipLimitShow.addEventListener('click', function () {
+    closeAlert('ip-limit-modal');
+    if ($('apply-modal').classList.contains('open')) closeModal('apply-modal');
+    var rec = myApplication();
+    if (!rec) { openLookup(''); return; }
+    var live = state.units[rec.unit_code];
+    if (live) { showCard(live); return; }
+    DB.lookup(rec.handle).then(function (found) {
+      showCard(found);
+    }).catch(function () { openLookup(rec.handle); });
+  });
 
   /* ---------------- 역할·가져올 것 미입력 안내 ---------------- */
   // '/' '·' '|' ',' '-' 같은 구분자만 적은 경우도 '둘 다 비어 있음'으로 본다.
@@ -977,8 +1099,22 @@
     submit.textContent = record ? (record.status === 'CONFIRMED' ? '입주권 카드 보기' : '임시 입주권 카드 보기') : '임시 입주권 받기';
     submit.dataset.mode = record ? 'view' : 'apply';
     $('apply-form').dataset.unit = DB.unitCode(state.dong, floor, unitNo);
+    renderPrevAppNote(!!record);
     openModal('apply-modal');
     if (!record) setTimeout(function () { $('inp-handle').focus(); }, 60);
+  }
+
+  // 이전 신청이 회수·취소됐다면 "다시 신청할 수 있다"고 신청 창 안에서 알려 준다.
+  function renderPrevAppNote(isViewMode) {
+    var el = $('prev-app-note');
+    if (!el) return;
+    var rec = myApplication();
+    if (!rec || isViewMode) { el.hidden = true; return; }
+    var live = state.units[rec.unit_code];
+    if (live && live.status !== 'REVOKED') { el.hidden = true; return; }
+    el.textContent = '이전에 ' + DB.unitText(rec.dong, rec.floor, rec.unit) +
+      '으로 신청했던 기록이 회수·취소되어, 지금은 새로 신청할 수 있어요.';
+    el.hidden = false;
   }
 
   function onUnitClick(floor, unitNo, record) {
@@ -1086,16 +1222,35 @@
     btn.disabled = true;
     btn.textContent = '입주권 발급 중…';
 
-    DB.apply(payload).then(function (rec) {
+    var submitted = DB.normalizeHandle(payload.handle);
+    currentDeviceApplication().then(function (mine) {
+      if (mine && DB.normalizeHandle(mine.handle) !== submitted) {
+        // 이 기기에서 다른 아이디로 이미 신청함 → 안내 모달로 차단 (인스타 계정만 바꿔 여러 세대 받기 방지)
+        openDeviceBlock(mine);
+        throw { __deviceBlocked: true };
+      }
+      return DB.apply(payload);
+    }).then(function (rec) {
       state.units[rec.unit_code] = rec;
+      saveMyApplication(rec);
       closeModal('apply-modal');
       renderAll();
       toast('임시 입주권이 발급되었습니다. 카드를 저장해 두세요!');
       showCard(rec);
     }).catch(function (err) {
+      if (err && err.__deviceBlocked) return;
       var code = DB.errorCode(err);
       if (code === 'HANDLE_TAKEN') {
+        // 같은 아이디로 이미 신청한 경우는 기존 세대를 그대로 안내 (기기 기록 무관)
+        var mine = myApplication();
+        if (mine && DB.normalizeHandle(mine.handle) === submitted) saveMyApplication(Object.assign({}, mine, { status: (state.units[mine.unit_code] || {}).status || mine.status }));
         showHandleTaken(payload.handle, errorEl);
+      } else if (code === 'IP_LIMIT') {
+        // IP 한도는 신청 창에서 고칠 수 있는 문제가 아니므로 창을 닫고 안내만 띄운다.
+        errorEl.textContent = '';
+        errorEl.hidden = true;
+        closeModal('apply-modal');
+        openIpLimit();
       } else {
         errorEl.textContent = DB.errorMessage(err);
         errorEl.hidden = false;
@@ -1247,12 +1402,17 @@
 
   /* ---------------- 모달 닫기 공통 ---------------- */
   Array.prototype.forEach.call(document.querySelectorAll('[data-close]'), function (btn) {
-    btn.addEventListener('click', function () { closeModal(btn.getAttribute('data-close')); });
+    btn.addEventListener('click', function () {
+      var id = btn.getAttribute('data-close');
+      if (id === 'device-block-modal' || id === 'ip-limit-modal') { closeAlert(id); return; }
+      closeModal(id);
+    });
   });
   Array.prototype.forEach.call(document.querySelectorAll('.modal-bg'), function (bg) {
     bg.addEventListener('mousedown', function (e) {
       if (e.target !== bg) return;
       if (bg.id === 'role-required-modal') { closeRoleRequired(); return; }
+      if (bg.id === 'device-block-modal' || bg.id === 'ip-limit-modal') { closeAlert(bg.id); return; }
       closeModal(bg.id);
     });
   });
@@ -1260,6 +1420,8 @@
   document.addEventListener('keydown', function (e) {
     if (e.key !== 'Escape') return;
     if ($('role-required-modal').classList.contains('open')) { closeRoleRequired(); return; }
+    if ($('device-block-modal').classList.contains('open')) { closeAlert('device-block-modal'); return; }
+    if ($('ip-limit-modal').classList.contains('open')) { closeAlert('ip-limit-modal'); return; }
     closeAllModals(); botToggle(false);
   });
 

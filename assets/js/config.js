@@ -7,6 +7,11 @@
      'supabase' : Supabase REST + RLS (무료 플랜 권장)
      'gas'      : Google Apps Script 웹앱 + Google Sheets
    ?backend=local 처럼 주소 뒤에 붙이면 이 파일보다 우선합니다. (테스트용)
+
+   중복 신청 방어
+     - 기기(브라우저) 중복 차단: localStorage 기록 — 이 파일 설정과 무관하게 동작
+     - IP 연속 신청 제한: Supabase(app_config.apply_max_per_day, 기본 3), local(applyMaxPerDay)
+       mock 은 데모용으로 브라우저 안에서 같은 규칙을 흉내 냅니다.
    ============================================================ */
 window.LASTAPT_CONFIG = {
   backend: 'supabase',
@@ -30,6 +35,8 @@ window.LASTAPT_CONFIG = {
   mock: {
     // 데모용 관리자 비밀번호. 실제 배포에서는 절대 쓰지 말고
     // Supabase/GAS/로컬 서버 쪽 비밀키를 사용하세요.
-    adminKey: 'lastapt1010'
+    adminKey: 'lastapt1010',
+    // 데모에서 흉내 낼 IP 하루 한도 (0 = 제한 없음)
+    maxPerDay: 3
   }
 };

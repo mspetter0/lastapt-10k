@@ -25,14 +25,14 @@ lastapt-10k/
 │     ├─ card.js              # 입주권 카드 Canvas(1080×1440) → PNG
 │     ├─ map3d.js             # 3D 단지 지도 (Canvas 2D 자체 구현, CDN 없음)
 │     ├─ roles.js             # 자유 역할 키워드 분류·집계
-│     ├─ app.js               # 공개 사이트 로직
+│     ├─ app.js               # 공개 사이트 로직 (+ 기기 중복 차단)
 │     └─ admin.js             # 관리자 로직
 ├─ server/
 │  ├─ local_server.py         # 로컬 테스트 서버 (정적 파일 + /api)
 │  └─ config.example.json     # 복사해서 config.json 으로 (로컬 관리자 비밀번호)
-├─ supabase/schema.sql        # Supabase 테이블·RLS·RPC 함수
+├─ supabase/schema.sql        # Supabase 테이블·RLS·RPC 함수 (IP 제한 포함)
 ├─ apps-script/Code.gs        # Google Sheets 백엔드
-└─ tests/e2e.py               # Playwright E2E (백엔드당 151개 · 총 302개 체크)
+└─ tests/e2e.py               # Playwright E2E (mock 166개 · local 168개 체크)
 ```
 
 ## 2. 로컬에서 바로 실행
@@ -93,6 +93,23 @@ window.LASTAPT_CONFIG = {
 
 > 무료 플랜은 프로젝트가 일정 기간 미사용이면 일시정지될 수 있습니다. 관리자 페이지를 주 1회라도 열면 유지됩니다.
 
+## 4-1. 중복 신청 방어 (기기 + IP)
+
+부계정·연속 도배를 막기 위해 두 겁을 둡니다.
+
+| 겁 | 어디서 | 내용 |
+| --- | --- | --- |
+| **기기(브라우저) 중복 차단** | `assets/js/app.js` + `localStorage` | 이 브라우저에서 이미 신청을 마쳤으면 다른 아이디로 새 신청할 때 안내 모달을 띄우고 막습니다. 기존 입주권 조회·카드 발급은 그대로 됩니다. 신청이 **회수·삭제되면 기록이 무효**가 되어 다시 신청할 수 있고, 신청 창에 그 사실을 안내합니다. |
+| **IP 연속 신청 제한** | Supabase `apply_unit` / 로컬 서버 `/api` | 같은 IP에서 **최근 24시간 성공 신청 3건**을 넘으면 `IP_LIMIT`으로 거절합니다. 화면에는 「잠시 후 다시 신청할 수 있어요」 안내 창이 뜨고, 접속 IP와 한도가 함께 표시됩니다. |
+
+- IP는 Supabase 게이트웨이가 붙이는 `sb-forwarded-for` 헤더로 읽습니다(`request_client_ip()`). 클라이언트가 `X-Forwarded-For`를 위조해도 실제 IP로 판정되는 것을 확인했습니다. 계산·기록은 DB 안(`apply_unit_core`)에서만 하며, `apply_unit_core`·`request_client_ip`는 anon 실행 권한이 없어 직접 호출로 우회할 수 없습니다.
+- **한도 바꾸기** (관리자 SQL): `update public.app_config set apply_max_per_day = 5;` — `0`이면 제한 없음.
+- **가족·매장이 같은 와이파이를 써서 막혔을 때**: 안내 창에 표시된 IP를 받아 `select public.admin_reset_ip_limit('<관리자키>', '1.2.3.4');` 로 그 IP 기록만 지우면 바로 다시 신청할 수 있습니다. (전체 기록은 `select ip, count(*) from public.apply_attempts where created_at > now() - interval '24 hours' group by ip;`)
+- 기록은 `apply_attempts`(IP·아이디·호수·시각)에만 남고 공개되지 않습니다(RLS + 권한 회수). 7일이 지난 기록은 신청할 때 자동 정리됩니다.
+- 로컬 서버는 `server/config.json` 의 `applyMaxPerDay`(기본 3, `LASTAPT_IP_LIMIT` 환경변수로 덮어쓰기)를 씁니다. `X-Forwarded-For`가 있으면 마지막 홉을 접속 IP로 봅니다(테스트용).
+- **Google Apps Script 백엔드는 접속 IP를 알 수 없어 IP 제한이 적용되지 않습니다**(기기 중복 차단만 동작). 실제 운영은 Supabase 권장.
+- `mock` 은 데모라 브라우저 안에서 같은 규칙을 흉내 냅니다(`config.js` 의 `mock.maxPerDay`).
+
 ## 5. Google Apps Script + Sheets 연결 (대안)
 
 1. 새 스프레드시트 → **확장 프로그램 → Apps Script**
@@ -124,6 +141,7 @@ window.LASTAPT_CONFIG = { backend: 'gas', gas: { url: 'https://script.google.com
 | `adminList(status)` | `PENDING` / `CONFIRMED` / `REVOKED` / `ALL` |
 | `adminApprove(ids)` | 정식 확정 + 입주번호 발급 |
 | `adminRevoke(ids, mode)` | `revoke`=회수(기록 유지), `clear`=빈 호수로 복원(삭제) |
+| `quota()` | 내 접속 IP의 24시간 신청 한도·사용량 (`{ip, limit, used, remaining}`) |
 
 공통 규칙(모든 백엔드 동일):
 - 아이디는 소문자 정규화, `@` 자동 부착, `^@[a-z0-9._]{2,30}$`
@@ -168,12 +186,13 @@ window.LASTAPT_CONFIG = { backend: 'gas', gas: { url: 'https://script.google.com
 ## 10. 테스트
 
 ```bash
-python3 tests/e2e.py            # mock + local 두 백엔드, 302개 체크
+python3 tests/e2e.py            # mock + local 두 백엔드, 334개 체크
 python3 tests/supabase_smoke.py # 실제 Supabase 연결 스모크 (비파괴, 19개 체크)
 python3 tests/e2e.py --backend local
 ```
 
 검증 범위: 임시 신청 → 카드 PNG(1080×1440) 다운로드 → 중복 호수/아이디 차단 → 관리자 오답/정답 로그인 → 아이디 복사·인스타 링크 → 승인·입주번호 발급 → 공개 반영 → 정식 카드 재발급 → CSV → 회수 → 빈 호수 복원 → 모바일 390×844 / PC 1440×900 레이아웃 겹침 0·가로 넘침 0.
+**중복 신청 방어**: 같은 기기 다른 아이디 차단 모달(기존 세대·상태 표시, 새 신청 0건) → 같은 아이디는 기존 중복 안내 유지 → 회수 후 재신청 허용·안내 → 같은 IP 4번째 신청 `IP_LIMIT` 차단(접속 IP 표시, 새 신청 0건) → 한도에 걸려도 조회는 가능 → 다른 IP는 영향 없음 → 모바일에서 두 안내 창이 화면 안에 모두 보임.
 새 UI: 3D 지도 렌더·드래그 회전·101F 표시·호수 검색 → 등급 카드 강조(100층 중 25층) → 마일스톤 3단계 → 역할 분류/집계 → 안내 봇 안내 → 중복 신청 안내 유지.
 `내 호수 찾기` 부분 검색: 2글자 이상 → 이름(핸들)·역할 일부 일치 추천 목록(동·층·호수 + 정식/대기 뱃지) → 탭/↓·Enter 로 즉시 조회 → 정확 일치가 없으면 1건은 바로 열고 여러 건은 목록 안내 → 회수된 입주자는 제외.
 
@@ -181,6 +200,8 @@ python3 tests/e2e.py --backend local
 
 - **mock 모드는 데모 전용**입니다. `config.js`의 `mock.adminKey`는 소스에 그대로 보이므로 실제 운영에 쓰지 마세요.
 - Supabase/GAS/로컬 서버의 관리자 비밀번호는 각 서비스 쪽에만 두고, 프런트엔드 코드에는 넣지 않습니다(입력값은 sessionStorage에만 보관).
+- IP 한도는 **같은 와이파이를 쓰는 가족**도 함께 묶입니다(기본 3건/24시간). 필요하면 `app_config.apply_max_per_day`로 올리거나 `admin_reset_ip_limit`으로 풀어 주세요.
+- 기기 중복 차단은 브라우저 저장소를 지우면 풀리는 **가벼운 방어**입니다. 저장소를 지워도 IP 한도(3건/24시간)가 남아 도배를 막습니다.
 - 공개 명부에 **인스타그램 아이디와 역할**이 노출됩니다. 신청 화면과 인스타 공지에 이 점을 안내하세요.
 - 인스타그램 API로 팔로우 상태를 자동 확인할 수 없어 **승인은 수동**입니다(요청서의 “운영자가 확인 후 클릭 1번” 방식).
 - 1만 세대가 차면 2단지 확장을 염두에 두고 `units.dong` 을 `A~J` 로 제한해 두었습니다.

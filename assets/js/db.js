@@ -22,7 +22,7 @@
     local: { baseUrl: '' },
     supabase: { url: '', anonKey: '' },
     gas: { url: '' },
-    mock: { adminKey: 'lastapt1010' }
+    mock: { adminKey: 'lastapt1010', maxPerDay: 3 }
   };
 
   var CFG = global.LASTAPT_CONFIG || {};
@@ -49,6 +49,7 @@
     NOT_FOUND: '해당 아이디로 신청된 입주권이 없습니다.',
     ADMIN_DENIED: '관리자 비밀번호가 맞지 않습니다.',
     NOT_PENDING: '이미 처리된 신청입니다. 목록을 새로고침해 주세요.',
+    IP_LIMIT: '같은 인터넷에서 오늘 신청이 너무 많았습니다. 24시간 뒤에 다시 시도해 주세요.',
     NETWORK: '저장소에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.',
     CONFIG: '저장소 설정이 비어 있습니다. assets/js/config.js 를 확인해 주세요.',
     UNKNOWN: '알 수 없는 오류가 발생했습니다.'
@@ -145,11 +146,20 @@
   }
   function nowIso() { return new Date().toISOString(); }
 
+  /* ---------------- IP 제한 공통 ---------------- */
+  // 같은 IP에서 최근 24시간 동안 성공한 신청 수. 0 이면 제한 없음.
+  var IP_WINDOW_MS = 24 * 60 * 60 * 1000;
+  function mockMaxPerDay() {
+    var n = Number(CONFIG.mock.maxPerDay);
+    return isFinite(n) && n >= 0 ? n : 3;
+  }
+
   /* ---------------- 1) Mock (localStorage) ---------------- */
   var MockAdapter = {
     id: 'mock',
     key: '',
     _storageKey: 'lastapt10k.db.v1',
+    _ipKey: 'lastapt10k.ip.v1',
     _read: function () {
       try {
         var raw = global.localStorage.getItem(this._storageKey);
@@ -160,6 +170,18 @@
     },
     _write: function (db) {
       try { global.localStorage.setItem(this._storageKey, JSON.stringify(db)); } catch (e) { /* 쿼터 초과 등 */ }
+    },
+    _attempts: function () {
+      try {
+        var raw = global.localStorage.getItem(this._ipKey);
+        var list = raw ? JSON.parse(raw) : [];
+        if (!Array.isArray(list)) return [];
+        var since = Date.now() - IP_WINDOW_MS;
+        return list.filter(function (t) { return typeof t === 'string' && Date.parse(t) > since; });
+      } catch (e) { return []; }
+    },
+    _writeAttempts: function (list) {
+      try { global.localStorage.setItem(this._ipKey, JSON.stringify(list)); } catch (e) { /* 쿼터 초과 등 */ }
     },
     init: function () { return Promise.resolve(); },
     listUnits: function () {
@@ -174,10 +196,23 @@
         var active = db.units.filter(function (u) { return u.status !== 'REVOKED'; });
         if (active.some(function (u) { return u.unit_code === v.unit_code; })) throw err('UNIT_TAKEN');
         if (active.some(function (u) { return u.handle === v.handle; })) throw err('HANDLE_TAKEN');
+        var max = mockMaxPerDay();
+        var attempts = self._attempts();
+        if (max > 0 && attempts.length >= max) throw err('IP_LIMIT');
         var rec = Object.assign({ id: uid(), status: 'PENDING', resident_no: null, created_at: nowIso(), confirmed_at: null, revoked_at: null }, v);
         db.units.push(rec);
         self._write(db);
+        attempts.push(nowIso());
+        self._writeAttempts(attempts);
         resolve(Object.assign({}, rec));
+      });
+    },
+    quota: function () {
+      var max = mockMaxPerDay();
+      var used = this._attempts().length;
+      return Promise.resolve({
+        ip: 'mock', limit: max, used: used,
+        remaining: max > 0 ? Math.max(0, max - used) : null
       });
     },
     lookup: function (handle) {
@@ -262,6 +297,7 @@
       init: function () { return Promise.resolve(); },
       listUnits: function () { return this._call('list'); },
       apply: function (payload) { return this._call('apply', payload); },
+      quota: function () { return this._call('quota'); },
       lookup: function (handle) { return this._call('lookup', { handle: normalizeHandle(handle) }); },
       adminLogin: function (password) {
         var self = this;
@@ -336,6 +372,9 @@
           p_role: normalizeRole(payload.role)
         });
       },
+      quota: function () {
+        return this._rpc('apply_quota', {});
+      },
       lookup: function (handle) {
         return this._rpc('lookup_unit', { p_handle: normalizeHandle(handle) });
       },
@@ -385,6 +424,8 @@
       init: function () { return url ? Promise.resolve() : Promise.reject(err('CONFIG')); },
       listUnits: function () { return this._call('list'); },
       apply: function (payload) { return this._call('apply', payload); },
+      // Apps Script 웹앱은 접속 IP를 확인할 수 없어 IP 제한을 적용하지 않습니다(기기 중복 차단은 동작).
+      quota: function () { return Promise.resolve({ ip: null, limit: 0, used: null, remaining: null, unsupported: true }); },
       lookup: function (handle) { return this._call('lookup', { handle: normalizeHandle(handle) }); },
       adminLogin: function (password) {
         var self = this;
@@ -439,6 +480,7 @@
     init: function () { return adapter.init(); },
     listUnits: function () { return adapter.listUnits(); },
     apply: function (payload) { return adapter.apply(payload); },
+    quota: function () { return adapter.quota ? adapter.quota() : Promise.reject(err('UNKNOWN')); },
     lookup: function (handle) { return adapter.lookup(handle); },
     adminLogin: function (password) { return adapter.adminLogin(password); },
     adminList: function (status) { return adapter.adminList(status); },
@@ -448,7 +490,11 @@
     setAdminKey: function (k) { adapter.key = k || ''; return DB; },
     resetMock: function () {
       if (DB.backend !== 'mock') return false;
-      try { global.localStorage.removeItem('lastapt10k.db.v1'); } catch (e) { }
+      try {
+        global.localStorage.removeItem('lastapt10k.db.v1');
+        global.localStorage.removeItem('lastapt10k.ip.v1');
+        global.localStorage.removeItem('lastapt10k.device.v1');
+      } catch (e) { }
       return true;
     }
   };
