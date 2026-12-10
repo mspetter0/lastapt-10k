@@ -862,3 +862,45 @@ body.is-loading .stats-card, body.is-loading .tower-card, body.is-loading .feed-
   .floor-num { font-size: 11px; }
   .floors-wrap { max-height: 460px; }
 }
+
+/* ============================================================
+   제목 옆 🎮 생존 게임 버튼 (오픈 예정 안내)
+   ============================================================ */
+.hero-title-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  margin: 8px 0 7px; min-width: 0;
+}
+.hero-title-row h1 {
+  margin: 0; min-width: 0; white-space: nowrap;
+  font-size: clamp(23px, 5.4vw, 36px);
+}
+.game-soon-btn {
+  flex: 0 0 auto; display: inline-flex; align-items: center; gap: 4px;
+  padding: 7px 12px; border-radius: 999px; cursor: pointer;
+  font-size: 11.5px; font-weight: 800; letter-spacing: -0.01em; line-height: 1;
+  white-space: nowrap; color: #0b0f19;
+  background: linear-gradient(135deg, #fde68a 0%, #fbbf24 46%, #f59e0b 100%);
+  border: 1px solid rgba(251, 191, 36, 0.75);
+  box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.12), 0 6px 16px rgba(245, 158, 11, 0.26);
+  transition: transform .12s ease, box-shadow .15s ease, filter .15s ease;
+}
+.game-soon-btn:hover { filter: brightness(1.06); box-shadow: 0 0 0 4px rgba(251, 191, 36, 0.18), 0 8px 20px rgba(245, 158, 11, 0.34); }
+.game-soon-btn:active { transform: translateY(1px) scale(.985); }
+.game-soon-btn:focus-visible { outline: 2px solid #fde68a; outline-offset: 2px; }
+/* 아주 좁은 화면(≤360px)에서도 제목과 한 줄에 들어가도록 */
+@media (max-width: 380px) {
+  .hero-title-row { gap: 6px; }
+  .hero-title-row h1 { font-size: 21px; }
+  .game-soon-btn { padding: 6px 9px; font-size: 10.5px; }
+}
+/* 데스크톱에서는 살짝 크게 + 제목 바로 옆에 붙인다(가운데가 휑해 보이지 않게) */
+@media (min-width: 820px) {
+  .hero-title-row { justify-content: flex-start; gap: 14px; }
+  .game-soon-btn { padding: 8px 14px; font-size: 12.5px; }
+}
+@media (prefers-reduced-motion: reduce) { .game-soon-btn { transition: none; } }
+
+/* 오픈 예정 안내 창 — 자물쇠 아이콘은 크게 */
+.game-soon-modal .alert-icon.game-icon { font-size: 20px; }
+.game-soon-modal .alert-desc { font-size: 13px; line-height: 1.7; }
+.game-soon-modal .alert-desc b { color: #fcd34d; font-weight: 800; }

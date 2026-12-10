@@ -34,7 +34,10 @@
   <section class="hero hero-compact">
     <div class="hero-copy">
       <span class="badge"><span class="dot-live" aria-hidden="true"></span><span id="live-badge-text">입주 청약 실시간 가동 중</span></span>
-      <h1>최후의 아파트 <span class="accent">1만</span></h1>
+      <div class="hero-title-row">
+        <h1>최후의 아파트 <span class="accent">1만</span></h1>
+        <button class="game-soon-btn" id="btn-game-soon" type="button" aria-haspopup="dialog" aria-controls="game-soon-modal">🎮 생존 게임</button>
+      </div>
       <p class="sub">팔로워 1명 = 1세대. 10,000세대가 모두 입주해야 마지막 성문이 닫힙니다.
         아래 배치도에서 빈 창문을 눌러 <b>임시 입주권</b>을 받고, <a class="inline-link" href="https://instagram.com/lastapt_10k" target="_blank" rel="noopener">@lastapt_10k</a> 팔로우 확인 후 <b>정식 입주권</b>으로 확정됩니다.</p>
 
@@ -449,6 +452,22 @@
     <div class="modal-actions">
       <button class="btn btn-cancel" type="button" data-close="ip-limit-modal">닫기</button>
       <button class="btn btn-save" type="button" id="ip-limit-show">내 입주권 보기</button>
+    </div>
+  </div>
+</div>
+
+<!-- 생존 게임 오픈 예정 안내 창 (제목 옆 🎮 버튼) -->
+<div class="modal-bg alert" id="game-soon-modal" role="alertdialog" aria-modal="true" aria-labelledby="game-soon-title" aria-describedby="game-soon-desc">
+  <div class="modal alert-modal game-soon-modal">
+    <div class="alert-icon game-icon" aria-hidden="true">🔒</div>
+    <h3 id="game-soon-title">생존 게임 오픈 예정</h3>
+    <p class="alert-desc" id="game-soon-desc">
+      <b>100층의 겨울 생존 게임</b>이 곧 오픈됩니다!<br />
+      입주 확정 후 발급되는 <b>입주번호</b>와 <b>PIN</b>을 미리 확인해 두세요.
+    </p>
+    <p class="alert-example">오픈 소식은 <b>@lastapt_10k</b> 팔로우로 가장 먼저 알려 드립니다.</p>
+    <div class="modal-actions">
+      <button class="btn btn-save" type="button" data-close="game-soon-modal" id="game-soon-ok">확인</button>
     </div>
   </div>
 </div>

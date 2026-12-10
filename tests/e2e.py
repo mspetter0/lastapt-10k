@@ -178,6 +178,54 @@ def check_layout(page, selectors, label, expect_side_by_side=None):
     return doc
 
 
+def check_game_button(page, label, slug):
+    """제목 오른쪽 🎮 생존 게임 버튼 — 한 줄 배치 + '오픈 예정' 안내 창."""
+    geo = page.evaluate("""() => {
+        const h1 = document.querySelector('.hero-title-row h1');
+        const btn = document.getElementById('btn-game-soon');
+        if (!h1 || !btn) return { missing: true };
+        const a = h1.getBoundingClientRect(), b = btn.getBoundingClientRect();
+        return {
+            a: [a.x, a.y, a.width, a.height], b: [b.x, b.y, b.width, b.height],
+            sw: h1.scrollWidth, cw: h1.clientWidth,
+            overlap: !(a.right <= b.left + 1 || b.right <= a.left + 1) &&
+                     !(a.bottom <= b.top + 1 || b.bottom <= a.top + 1),
+            rowAligned: Math.abs((a.y + a.height / 2) - (b.y + b.height / 2)) <= 3,
+            docSw: document.documentElement.scrollWidth, docCw: document.documentElement.clientWidth
+        };
+    }""")
+    if not check(label + ' · 🎮 게임 버튼 표시', not geo.get('missing') and geo['b'][2] > 40, geo):
+        return
+    check(label + ' · 제목·버튼 겹침 0 (한 줄)', not geo['overlap'] and geo['rowAligned'], geo)
+    check(label + ' · 제목 줄바꿈·잘림 없음', geo['sw'] <= geo['cw'] + 1, (geo['sw'], geo['cw']))
+    check(label + ' · 게임 버튼 가로 넘침 없음', geo['docSw'] <= geo['docCw'] + 1, (geo['docSw'], geo['docCw']))
+    check(label + ' · 버튼은 제목 오른쪽', geo['b'][0] >= geo['a'][0] + geo['a'][2] - 1, (geo['a'], geo['b']))
+
+    # 클릭 → 이동 없이 '오픈 예정' 안내 창
+    page.click('#btn-game-soon')
+    page.wait_for_selector('#game-soon-modal.open', timeout=5000)
+    txt = page.inner_text('#game-soon-modal .alert-modal')
+    check(label + ' · 버튼 → 오픈 예정 안내 창', '오픈 예정' in txt and '입주번호' in txt and 'PIN' in txt,
+          txt.replace('\n', ' ')[:70])
+    dbox = page.evaluate("""() => {
+        const r = document.querySelector('#game-soon-modal .alert-modal').getBoundingClientRect();
+        return {inView: r.top >= -1 && r.left >= -1 && r.bottom <= innerHeight + 1 && r.right <= innerWidth + 1};
+    }""")
+    check(label + ' · 안내 창이 화면 안에 표시', dbox['inView'], dbox)
+    shot(page, 'game-soon-menu-' + slug)
+
+    page.click('#game-soon-ok')
+    page.wait_for_selector('#game-soon-modal.open', state='hidden', timeout=3000)
+    check(label + ' · 안내 창 확인 버튼으로 닫힘', not page.is_visible('#game-soon-modal .alert-modal'))
+    page.click('#btn-game-soon')
+    page.wait_for_selector('#game-soon-modal.open', timeout=3000)
+    page.keyboard.press('Escape')
+    page.wait_for_selector('#game-soon-modal.open', state='hidden', timeout=3000)
+    check(label + ' · 안내 창 ESC로 닫힘', True)
+    loose = page.evaluate("() => document.body.style.overflow")
+    check(label + ' · 안내 창 닫은 뒤 스크롤 복원', loose == '', loose)
+
+
 # ------------------------------------------------------------
 # 메인 시나리오
 # ------------------------------------------------------------
@@ -193,6 +241,7 @@ def run_flow(pw, base, backend):
     open_index(page, base, backend)
     check('[%s] 총 세대 10,000 표기' % backend, '10,000' in page.inner_text('.stats-top'), page.inner_text('.stats-top').replace('\n', ' '))
     check('[%s] 채널명 표기' % backend, '최후의 아파트 1만' in page.inner_text('.brand'))
+    check_game_button(page, '[%s] 모바일 390' % backend, 'mobile-%s' % backend)
     check('[%s] 초기 정식 0세대' % backend, page.inner_text('#confirmed-count').strip() == '0')
     rows = page.locator('.floor-row').count()
     check('[%s] 로열층 11개 층 렌더' % backend, rows == 11, rows)
@@ -712,6 +761,7 @@ def run_desktop(pw, base, backend):
     }""")
     check('[%s] PC 지도·카드 넘침 없음' % backend, inside)
     shot(page, 'desktop-index-%s' % backend)
+    check_game_button(page, '[%s] PC 1440' % backend, 'desktop-%s' % backend)
 
     # 미입력 안내 창도 PC 화면 안에 들어오는지
     cell(page, 5).click()

@@ -72,7 +72,7 @@
     document.body.style.overflow = '';
   }
   function closeAllModals() {
-    ['apply-modal', 'card-modal', 'lookup-modal', 'device-block-modal', 'ip-limit-modal'].forEach(closeModal);
+    ['apply-modal', 'card-modal', 'lookup-modal', 'device-block-modal', 'ip-limit-modal', 'game-soon-modal'].forEach(closeModal);
   }
 
   /* ---------------- 기기(브라우저) 중복 신청 방지 ---------------- */
@@ -1399,6 +1399,13 @@
       renderFeed();
     }, 120);
   });
+
+  /* ---------------- 제목 옆 🎮 생존 게임 버튼 ---------------- */
+  // 게임 본편은 아직 공개 전 → 이동 없이 '오픈 예정' 안내 창만 띄운다.
+  var gameSoonBtn = $('btn-game-soon');
+  if (gameSoonBtn) {
+    gameSoonBtn.addEventListener('click', function () { openModal('game-soon-modal'); });
+  }
 
   /* ---------------- 모달 닫기 공통 ---------------- */
   Array.prototype.forEach.call(document.querySelectorAll('[data-close]'), function (btn) {
