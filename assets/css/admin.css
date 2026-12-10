@@ -139,6 +139,76 @@
   .admin-search { max-width: none; flex: 1 1 100%; }
 }
 
+/* ---------- 댓글 간편 입주 (부족한 동 랜덤 배정) ---------- */
+.qa-card {
+  background: var(--bg-card); border: 1px solid var(--border); border-radius: 16px;
+  padding: 14px; margin-bottom: 14px;
+}
+.qa-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
+.qa-head h2 { font-size: 15.5px; letter-spacing: -0.01em; }
+.qa-sub { font-size: 12px; color: var(--muted); line-height: 1.6; margin-top: 5px; max-width: 640px; }
+.qa-sub b { color: var(--amber); }
+.qa-badge {
+  font-size: 11px; font-weight: 700; color: var(--amber); white-space: nowrap;
+  background: rgba(251, 191, 36, 0.1); border: 1px solid rgba(251, 191, 36, 0.35);
+  border-radius: 999px; padding: 4px 10px;
+}
+.qa-dongs { display: flex; flex-wrap: wrap; gap: 5px; margin: 12px 0; }
+.qa-dong {
+  display: inline-flex; align-items: baseline; gap: 4px;
+  font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11.5px;
+  background: var(--bg-deep); border: 1px solid var(--border); color: var(--muted);
+  border-radius: 9px; padding: 4px 8px;
+}
+.qa-dong b { color: var(--text); font-size: 12px; }
+.qa-dong span { color: var(--dim); font-size: 11px; }
+.qa-dong.least { border-color: rgba(251, 191, 36, 0.55); background: rgba(251, 191, 36, 0.1); }
+.qa-dong.least b { color: var(--amber); }
+.qa-dong.least span { color: #fcd34d; }
+
+.qa-form {
+  display: grid; gap: 9px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.qa-form .field label { font-size: 11.5px; }
+.qa-form .field { margin-bottom: 0; }
+.qa-form .field input, .qa-form .field select { width: 100%; }
+.qa-form .field select {
+  background: var(--bg-deep); border: 1px solid var(--border); border-radius: 10px;
+  padding: 11px 26px 11px 12px; color: var(--text); font-size: 13px; outline: none;
+  appearance: none; -webkit-appearance: none; -moz-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2394a3b8' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 10px;
+  transition: border-color .15s;
+}
+.qa-form .field select:focus { border-color: rgba(251, 191, 36, 0.6); }
+.qa-form .field select option { background: #0b0f19; color: #e5e7eb; }
+.qa-submit { width: 100%; padding: 11px; }
+.qa-error { margin: 0; }
+@media (min-width: 700px) {
+  .qa-form {
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+    align-items: end;
+  }
+  .qa-error { grid-column: 1 / -1; }
+  .qa-submit { width: auto; padding: 11px 16px; white-space: nowrap; }
+}
+.qa-result {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  margin-top: 11px; padding: 10px 12px; border-radius: 12px;
+  background: rgba(52, 211, 153, 0.08); border: 1px solid rgba(52, 211, 153, 0.35);
+}
+.qa-result-badge {
+  font-size: 10.5px; font-weight: 700; color: #86efac; white-space: nowrap;
+  background: rgba(52, 211, 153, 0.14); border-radius: 999px; padding: 3px 8px;
+}
+.qa-result-badge.pending { color: #fcd34d; background: rgba(251, 191, 36, 0.16); }
+.qa-result-unit { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 13.5px; color: var(--text); }
+.qa-result-meta { font-size: 11.5px; color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.qa-result .btn-mini { margin-left: auto; }
+
 /* 사진처럼 보이는 승인 확인창 */
 .confirm-box { font-size: 12.5px; color: #cbd5e1; line-height: 1.6; }
 .confirm-box b { color: var(--amber); }

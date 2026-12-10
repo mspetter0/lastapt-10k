@@ -32,7 +32,7 @@ lastapt-10k/
 │  └─ config.example.json     # 복사해서 config.json 으로 (로컬 관리자 비밀번호)
 ├─ supabase/schema.sql        # Supabase 테이블·RLS·RPC 함수 (IP 제한 포함)
 ├─ apps-script/Code.gs        # Google Sheets 백엔드
-└─ tests/e2e.py               # Playwright E2E (mock 166개 · local 168개 체크)
+└─ tests/e2e.py               # Playwright E2E (mock 198개 · local 200개 체크)
 ```
 
 ## 2. 로컬에서 바로 실행
@@ -104,6 +104,7 @@ window.LASTAPT_CONFIG = {
 
 - IP는 Supabase 게이트웨이가 붙이는 `sb-forwarded-for` 헤더로 읽습니다(`request_client_ip()`). 클라이언트가 `X-Forwarded-For`를 위조해도 실제 IP로 판정되는 것을 확인했습니다. 계산·기록은 DB 안(`apply_unit_core`)에서만 하며, `apply_unit_core`·`request_client_ip`는 anon 실행 권한이 없어 직접 호출로 우회할 수 없습니다.
 - **한도 바꾸기** (관리자 SQL): `update public.app_config set apply_max_per_day = 5;` — `0`이면 제한 없음.
+- **관리자 대리 배정(댓글 간편 입주)**: 관리자 페이지의 「⚡ 댓글 간편 입주」 패널을 쓰거나, SQL에서는 `select public.admin_assign('<관리자키>', '@핸들', '직업 / 도구', null, 'CONFIRMED');` (동을 직접 고르려면 4번째 인자에 `'D'`, 층 범위는 6·7번째 인자 1~100). 같은 핸들이 이미 있으면 `{ok:false, code:'HANDLE_TAKEN', existing:{…}}`를 돌려줍니다.
 - **가족·매장이 같은 와이파이를 써서 막혔을 때**: 안내 창에 표시된 IP를 받아 `select public.admin_reset_ip_limit('<관리자키>', '1.2.3.4');` 로 그 IP 기록만 지우면 바로 다시 신청할 수 있습니다. (전체 기록은 `select ip, count(*) from public.apply_attempts where created_at > now() - interval '24 hours' group by ip;`)
 - 기록은 `apply_attempts`(IP·아이디·호수·시각)에만 남고 공개되지 않습니다(RLS + 권한 회수). 7일이 지난 기록은 신청할 때 자동 정리됩니다.
 - 로컬 서버는 `server/config.json` 의 `applyMaxPerDay`(기본 3, `LASTAPT_IP_LIMIT` 환경변수로 덮어쓰기)를 씁니다. `X-Forwarded-For`가 있으면 마지막 홉을 접속 IP로 봅니다(테스트용).
@@ -140,6 +141,7 @@ window.LASTAPT_CONFIG = { backend: 'gas', gas: { url: 'https://script.google.com
 | `adminLogin(pw)` | 관리자 인증 |
 | `adminList(status)` | `PENDING` / `CONFIRMED` / `REVOKED` / `ALL` |
 | `adminApprove(ids)` | 정식 확정 + 입주번호 발급 |
+| `adminAssign({handle,role,dong,status,minFloor,maxFloor})` | 관리자 대리 배정 — 부족한 동의 빈 호수를 랜덤으로 골라 바로 입주(1인 1세대 차단) |
 | `adminRevoke(ids, mode)` | `revoke`=회수(기록 유지), `clear`=빈 호수로 복원(삭제) |
 | `quota()` | 내 접속 IP의 24시간 신청 한도·사용량 (`{ip, limit, used, remaining}`) |
 
@@ -166,6 +168,14 @@ window.LASTAPT_CONFIG = { backend: 'gas', gas: { url: 'https://script.google.com
 - **통계**: 정식/임시/잔여/회수/총 세대
 - **CSV 내보내기**: 현재 탭 기준, 엑셀에서 바로 열리는 UTF-8 BOM
 - 회수 방식 선택: `입주권 회수(기록 유지)` 또는 `빈 호수로 복원(기록 삭제)`
+- **댓글 간편 입주 (2026-12-11~)**: 인스타 댓글에 호수 없이 **직업·도구만** 남긴 팔로워를 관리자가 바로 입주시키는 패널
+  - 아이디·역할 입력 → **동 자동(살아있는 세대가 가장 적은 동, 동률이면 랜덤)** 또는 동 지정 → **그 동의 빈 호실 중 하나를 랜덤** 배정
+  - **층 범위** 선택(기본 전체 1~100F / 로열 90~100F / 고층 위주 65~100F / 저층 1~34F)
+  - **정식 입주(기본)** 또는 **임시 대기** — 정식이면 입주번호(`10K-####`) 즉시 발급
+  - **1인 1세대** — 이미 살아있는 세대가 있으면 기존 동·호수를 안내하고 차단
+  - **금칙 표현 경고** — 성인·유흥/마약/폭력·자해/혐오·차별/불법 홍보 단어가 역할에 있으면 경고 후 관리자 확인을 받음
+  - 공개 신청(`apply_unit`)의 **기기·IP 24시간 제한을 타지 않아** 여러 명을 연속 처리 가능
+  - Supabase 는 서버 RPC `admin_assign`(동 선택·호실 추첨·입주번호 발급을 한 트랜잭션에서 처리)
 
 ## 9. 공개 사이트 화면 구성
 
@@ -186,7 +196,7 @@ window.LASTAPT_CONFIG = { backend: 'gas', gas: { url: 'https://script.google.com
 ## 10. 테스트
 
 ```bash
-python3 tests/e2e.py            # mock + local 두 백엔드, 334개 체크
+python3 tests/e2e.py            # mock + local 두 백엔드, 398개 체크
 python3 tests/supabase_smoke.py # 실제 Supabase 연결 스모크 (비파괴, 19개 체크)
 python3 tests/e2e.py --backend local
 ```
@@ -195,6 +205,7 @@ python3 tests/e2e.py --backend local
 **중복 신청 방어**: 같은 기기 다른 아이디 차단 모달(기존 세대·상태 표시, 새 신청 0건) → 같은 아이디는 기존 중복 안내 유지 → 회수 후 재신청 허용·안내 → 같은 IP 4번째 신청 `IP_LIMIT` 차단(접속 IP 표시, 새 신청 0건) → 한도에 걸려도 조회는 가능 → 다른 IP는 영향 없음 → 모바일에서 두 안내 창이 화면 안에 모두 보임.
 새 UI: 3D 지도 렌더·드래그 회전·101F 표시·호수 검색 → 등급 카드 강조(100층 중 25층) → 마일스톤 3단계 → 역할 분류/집계 → 안내 봇 안내 → 중복 신청 안내 유지.
 `내 호수 찾기` 부분 검색: 2글자 이상 → 이름(핸들)·역할 일부 일치 추천 목록(동·층·호수 + 정식/대기 뱃지) → 탭/↓·Enter 로 즉시 조회 → 정확 일치가 없으면 1건은 바로 열고 여러 건은 목록 안내 → 회수된 입주자는 제외.
+**관리자 댓글 간편 입주**: 동별 현황 칩(가장 적은 동 강조) → 자동 배정(최소 동·랜덤 호실) → 정식 입주·입주번호 발급 → 동별 카운트 +1·목록 반영 → 같은 핸들( `@` 생략 포함) 1인 1세대 차단 + 기존 세대 안내 → 동 지정(E동)·임시 대기(입주번호 없음) → 층 범위 90~100F 준수 → 짧은 핸들·역할 안내 → 금칙 표현 경고(취소 시 배정 0건, 확인 시 배정) → 모바일 390×844 레이아웃 겹침·가로 넘침 0.
 
 ## 11. 운영 주의
 

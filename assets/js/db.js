@@ -50,6 +50,11 @@
     ADMIN_DENIED: '관리자 비밀번호가 맞지 않습니다.',
     NOT_PENDING: '이미 처리된 신청입니다. 목록을 새로고침해 주세요.',
     IP_LIMIT: '같은 인터넷에서 오늘 신청이 너무 많았습니다. 24시간 뒤에 다시 시도해 주세요.',
+    INVALID_DONG: '존재하지 않는 동입니다.',
+    INVALID_STATUS: '입주 처리 방식(정식·임시)을 확인해 주세요.',
+    INVALID_FLOOR: '층 범위를 확인해 주세요. (1~100층)',
+    NO_UNIT: '그 동의 해당 층 범위에 빈 호수가 없습니다. 다른 층 범위나 동을 골라 주세요.',
+    ASSIGN_BUSY: '다른 신청과 겹쳐 배정하지 못했습니다. 잠시 뒤 다시 시도해 주세요.',
     NETWORK: '저장소에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.',
     CONFIG: '저장소 설정이 비어 있습니다. assets/js/config.js 를 확인해 주세요.',
     UNKNOWN: '알 수 없는 오류가 발생했습니다.'
@@ -145,6 +150,73 @@
     return 'ap_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 9);
   }
   function nowIso() { return new Date().toISOString(); }
+
+  /* ---------------- 관리자 랜덤 배정 공통 규칙 ---------------- */
+  // 댓글로 직업·도구만 남긴 팔로워를 관리자가 바로 입주시키는 기능.
+  //  · 동을 지정하지 않으면 살아있는 세대(PENDING+CONFIRMED)가 가장 적은 동(동률이면 랜덤)
+  //  · 그 동의 빈 호실 중 하나를 랜덤 배정. 공개 apply_unit 과 달리 기기·IP 제한을 타지 않는다.
+  var ASSIGN_STATUSES = ['PENDING', 'CONFIRMED'];
+
+  function isAlive(u) { return u && (u.status === 'PENDING' || u.status === 'CONFIRMED'); }
+
+  // 동별 살아있는 세대 수 — {A:13, B:2, …}
+  function dongCounts(list) {
+    var counts = {};
+    DONGS.forEach(function (d) { counts[d] = 0; });
+    (list || []).forEach(function (u) {
+      if (isAlive(u) && counts[u.dong] != null) counts[u.dong] += 1;
+    });
+    return counts;
+  }
+
+  // 살아있는 세대가 가장 적은 동(들)
+  function leastDongs(list) {
+    var counts = dongCounts(list);
+    var min = Math.min.apply(null, DONGS.map(function (d) { return counts[d]; }));
+    return DONGS.filter(function (d) { return counts[d] === min; });
+  }
+
+  // 동을 고른다 — 지정이 있으면 그 동, 없으면 가장 적은 동 중 랜덤
+  function chooseDong(list, dong) {
+    var d = String(dong || '').trim().toUpperCase();
+    if (d) {
+      if (DONGS.indexOf(d) === -1) throw err('INVALID_DONG');
+      return d;
+    }
+    var ties = leastDongs(list);
+    return ties[Math.floor(Math.random() * ties.length)] || DONGS[0];
+  }
+
+  // 그 동·층 범위에서 비어 있는 (층, 호) 하나를 랜덤으로
+  function pickRandomUnit(list, dong, minFloor, maxFloor) {
+    var taken = {};
+    (list || []).forEach(function (u) { if (isAlive(u)) taken[u.unit_code] = true; });
+    var free = [];
+    for (var f = minFloor; f <= maxFloor; f++) {
+      for (var n = 1; n <= UNITS_PER_FLOOR; n++) {
+        if (!taken[unitCode(dong, f, n)]) free.push({ floor: f, unit: n });
+      }
+    }
+    if (!free.length) return null;
+    return free[Math.floor(Math.random() * free.length)];
+  }
+
+  // 배정 입력값 정리·검증 — 모든 저장소가 같은 규칙을 쓴다.
+  function normalizeAssignment(payload) {
+    var p = payload || {};
+    var handle = normalizeHandle(p.handle);
+    if (!HANDLE_RE.test(handle)) throw err('INVALID_HANDLE');
+    var role = normalizeRole(p.role);
+    if (role.length < 2 || role.length > 60) throw err('INVALID_ROLE');
+    var status = String(p.status || 'CONFIRMED').trim().toUpperCase();
+    if (ASSIGN_STATUSES.indexOf(status) === -1) throw err('INVALID_STATUS');
+    var dong = String(p.dong || '').trim().toUpperCase();
+    if (dong && DONGS.indexOf(dong) === -1) throw err('INVALID_DONG');
+    var minFloor = parseInt(p.minFloor, 10);
+    var maxFloor = parseInt(p.maxFloor, 10);
+    if (!(minFloor >= 1 && maxFloor <= FLOORS && minFloor <= maxFloor)) throw err('INVALID_FLOOR');
+    return { handle: handle, role: role, status: status, dong: dong, minFloor: minFloor, maxFloor: maxFloor };
+  }
 
   /* ---------------- IP 제한 공통 ---------------- */
   // 같은 IP에서 최근 24시간 동안 성공한 신청 수. 0 이면 제한 없음.
@@ -252,6 +324,44 @@
       self._write(db);
       return Promise.resolve(out);
     },
+    adminAssign: function (payload) {
+      var self = this;
+      return new Promise(function (resolve) {
+        var v = normalizeAssignment(payload);
+        var db = self._read();
+        var alive = db.units.filter(isAlive);
+        var old = alive.filter(function (u) { return u.handle === v.handle; })[0];
+        if (old) { resolve({ ok: false, code: 'HANDLE_TAKEN', existing: Object.assign({}, old) }); return; }
+        var dong = chooseDong(db.units, v.dong);
+        var pick = pickRandomUnit(db.units, dong, v.minFloor, v.maxFloor);
+        if (!pick) { throw err('NO_UNIT'); }
+        var rec = {
+          id: uid(),
+          unit_code: unitCode(dong, pick.floor, pick.unit),
+          dong: dong, floor: pick.floor, unit: pick.unit,
+          handle: v.handle, role: v.role,
+          grade: gradeOf(pick.floor),
+          status: v.status,
+          resident_no: null,
+          created_at: nowIso(),
+          confirmed_at: v.status === 'CONFIRMED' ? nowIso() : null,
+          revoked_at: null
+        };
+        if (v.status === 'CONFIRMED') {
+          db.seq = (db.seq || 0) + 1;
+          rec.resident_no = '10K-' + String(db.seq).padStart(4, '0');
+        }
+        db.units.push(rec);
+        self._write(db);
+        resolve({
+          ok: true,
+          unit: Object.assign({}, rec),
+          dong: dong,
+          dong_counts: dongCounts(db.units),
+          floor_range: [v.minFloor, v.maxFloor]
+        });
+      });
+    },
     adminRevoke: function (ids, mode) {
       var self = this, db = self._read();
       var set = ids || [];
@@ -309,6 +419,13 @@
       },
       adminList: function (status) { return this._call('admin.list', { status: status || 'ALL' }); },
       adminApprove: function (ids) { return this._call('admin.approve', { ids: ids }); },
+      adminAssign: function (payload) {
+        var v = normalizeAssignment(payload);
+        return this._call('admin.assign', {
+          handle: v.handle, role: v.role, dong: v.dong || null,
+          status: v.status, minFloor: v.minFloor, maxFloor: v.maxFloor
+        });
+      },
       adminRevoke: function (ids, mode) { return this._call('admin.revoke', { ids: ids, mode: mode || 'revoke' }); }
     };
   }
@@ -392,6 +509,19 @@
       adminApprove: function (ids) {
         return this._rpc('admin_approve', { p_key: this.key, p_ids: ids });
       },
+      // 관리자 대리 배정 — 부족한 동의 빈 호수를 서버에서 뽑아 바로 입주시킨다(기기·IP 제한 없음).
+      adminAssign: function (payload) {
+        var v = normalizeAssignment(payload);
+        return this._rpc('admin_assign', {
+          p_key: this.key,
+          p_handle: v.handle,
+          p_role: v.role,
+          p_dong: v.dong || null,
+          p_status: v.status,
+          p_min_floor: v.minFloor,
+          p_max_floor: v.maxFloor
+        });
+      },
       adminRevoke: function (ids, mode) {
         return this._rpc('admin_revoke', { p_key: this.key, p_ids: ids, p_mode: mode || 'revoke' });
       }
@@ -437,6 +567,13 @@
       },
       adminList: function (status) { return this._call('admin.list', { status: status || 'ALL' }); },
       adminApprove: function (ids) { return this._call('admin.approve', { ids: ids }); },
+      adminAssign: function (payload) {
+        var v = normalizeAssignment(payload);
+        return this._call('admin.assign', {
+          handle: v.handle, role: v.role, dong: v.dong || null,
+          status: v.status, minFloor: v.minFloor, maxFloor: v.maxFloor
+        });
+      },
       adminRevoke: function (ids, mode) { return this._call('admin.revoke', { ids: ids, mode: mode || 'revoke' }); }
     };
   }
@@ -471,6 +608,11 @@
     normalizeHandle: normalizeHandle,
     normalizeRole: normalizeRole,
     validateApplication: validateApplication,
+    normalizeAssignment: normalizeAssignment,
+    dongCounts: dongCounts,
+    leastDongs: leastDongs,
+    chooseDong: chooseDong,
+    pickRandomUnit: pickRandomUnit,
     errorCode: codeOfError,
     errorMessage: messageOfError,
     isConfigured: function () {
@@ -486,6 +628,7 @@
     adminLogin: function (password) { return adapter.adminLogin(password); },
     adminList: function (status) { return adapter.adminList(status); },
     adminApprove: function (ids) { return adapter.adminApprove(ids); },
+    adminAssign: function (payload) { return adapter.adminAssign(payload); },
     adminRevoke: function (ids, mode) { return adapter.adminRevoke(ids, mode); },
     adminKey: function () { return adapter.key || ''; },
     setAdminKey: function (k) { adapter.key = k || ''; return DB; },

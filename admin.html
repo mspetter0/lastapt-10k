@@ -67,6 +67,54 @@
       <div class="a-stat"><span>총 세대</span><b>10,000</b></div>
     </div>
 
+    <!-- 댓글 간편 입주 (부족한 동 랜덤 배정) -->
+    <section class="qa-card" id="quick-assign" aria-labelledby="qa-title">
+      <div class="qa-head">
+        <div>
+          <h2 id="qa-title">⚡ 댓글 간편 입주 · 부족한 동 랜덤 배정</h2>
+          <p class="qa-sub">댓글로 <b>직업·도구만</b> 남긴 팔로워를 바로 입주시킵니다. 입주민이 가장 적은 동의 빈 호수를 랜덤으로 골라요. (원하는 방이 있는 분은 사이트에서 직접 선택)</p>
+        </div>
+        <span class="qa-badge" id="qa-least">가장 적은 동 —</span>
+      </div>
+
+      <div class="qa-dongs" id="qa-dongs" aria-label="동별 입주 현황"></div>
+
+      <form class="qa-form" id="qa-form" novalidate>
+        <div class="field qa-f-handle">
+          <label for="qa-handle">인스타 아이디</label>
+          <input id="qa-handle" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="@lastapt_10k" />
+        </div>
+        <div class="field qa-f-role">
+          <label for="qa-role">직업 / 도구</label>
+          <input id="qa-role" type="text" autocomplete="off" maxlength="60" placeholder="예: 전기기사 / 드라이버" />
+        </div>
+        <div class="field qa-f-dong">
+          <label for="qa-dong">동</label>
+          <select id="qa-dong"></select>
+        </div>
+        <div class="field qa-f-range">
+          <label for="qa-range">층 범위</label>
+          <select id="qa-range">
+            <option value="1-100">전체 (1~100F) 랜덤</option>
+            <option value="90-100">로열층 (90~100F)</option>
+            <option value="65-100">고층 위주 (65~100F)</option>
+            <option value="1-34">저층 (1~34F)</option>
+          </select>
+        </div>
+        <div class="field qa-f-status">
+          <label for="qa-status">입주 처리</label>
+          <select id="qa-status">
+            <option value="CONFIRMED">정식 입주 (추천)</option>
+            <option value="PENDING">임시 대기 (승인 전)</option>
+          </select>
+        </div>
+        <p class="form-error qa-error" id="qa-error" role="alert" hidden></p>
+        <button class="btn btn-save qa-submit" type="submit" id="btn-qa-assign">🎲 랜덤 배정</button>
+      </form>
+
+      <div class="qa-result" id="qa-result" hidden></div>
+    </section>
+
     <div class="admin-toolbar">
       <div class="tabs" role="tablist" aria-label="목록 구분">
         <button class="tab active" type="button" data-tab="PENDING">⏳ 임시 대기 <b id="tab-pending">0</b></button>

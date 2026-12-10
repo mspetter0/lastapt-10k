@@ -12,6 +12,7 @@
 """
 import json
 import os
+import random
 import re
 import secrets
 import sys
@@ -133,6 +134,40 @@ def validate_application(payload):
         'grade': grade_of(floor),
         'handle': handle, 'role': role,
     }
+
+
+def dong_counts(units):
+    """동별 살아있는 세대(PENDING+CONFIRMED) 수 — 관리자 랜덤 배정 화면용."""
+    counts = {d: 0 for d in DONGS}
+    for u in units:
+        if u.get('status') in ('PENDING', 'CONFIRMED') and u.get('dong') in counts:
+            counts[u['dong']] += 1
+    return counts
+
+
+def normalize_assignment(payload):
+    """관리자 대리 배정 입력값 정리·검증 (db.js 의 normalizeAssignment 와 같은 규칙)."""
+    handle = normalize_handle(payload.get('handle'))
+    if not HANDLE_RE.match(handle):
+        raise ApiError('INVALID_HANDLE')
+    role = normalize_role(payload.get('role'))
+    if not (2 <= len(role) <= 60):
+        raise ApiError('INVALID_ROLE')
+    status = str(payload.get('status') or 'CONFIRMED').strip().upper()
+    if status not in ('PENDING', 'CONFIRMED'):
+        raise ApiError('INVALID_STATUS')
+    dong = str(payload.get('dong') or '').strip().upper()
+    if dong and dong not in DONGS:
+        raise ApiError('INVALID_DONG')
+    try:
+        min_floor = int(payload.get('minFloor', 1))
+        max_floor = int(payload.get('maxFloor', FLOORS))
+    except (TypeError, ValueError):
+        raise ApiError('INVALID_FLOOR')
+    if not (1 <= min_floor <= max_floor <= FLOORS):
+        raise ApiError('INVALID_FLOOR')
+    return {'handle': handle, 'role': role, 'status': status, 'dong': dong,
+            'min_floor': min_floor, 'max_floor': max_floor}
 
 
 def require_admin(payload, headers):
@@ -285,6 +320,55 @@ def handle_action(action, payload, headers, client_ip=''):
                     out.append(dict(u))
             save_db(db)
         return out
+
+    if action == 'admin.assign':
+        require_admin(payload, headers)
+        v = normalize_assignment(payload)
+        with _lock:
+            db = load_db()
+            units = db['units']
+            alive = [u for u in units if u.get('status') in ('PENDING', 'CONFIRMED')]
+            # 1인 1세대 — 이미 있으면 기존 세대를 그대로 돌려준다.
+            for u in alive:
+                if u.get('handle') == v['handle']:
+                    return {'ok': False, 'code': 'HANDLE_TAKEN', 'existing': dict(u)}
+            counts = dong_counts(units)
+            if v['dong']:
+                dong = v['dong']
+            else:
+                least = min(counts.values())
+                dong = random.choice([d for d, c in counts.items() if c == least])
+            taken = {u.get('unit_code') for u in alive}
+            free = [
+                (f, n)
+                for f in range(v['min_floor'], v['max_floor'] + 1)
+                for n in range(1, UNITS_PER_FLOOR + 1)
+                if '%s-%d-%d' % (dong, f, n) not in taken
+            ]
+            if not free:
+                raise ApiError('NO_UNIT')
+            floor, unit_no = random.choice(free)
+            rec = {
+                'id': 'ap_' + uuid.uuid4().hex[:12],
+                'unit_code': '%s-%d-%d' % (dong, floor, unit_no),
+                'dong': dong, 'floor': floor, 'unit': unit_no,
+                'handle': v['handle'], 'role': v['role'],
+                'grade': grade_of(floor), 'status': v['status'],
+                'resident_no': None,
+                'created_at': now_iso(),
+                'confirmed_at': now_iso() if v['status'] == 'CONFIRMED' else None,
+                'revoked_at': None,
+            }
+            if v['status'] == 'CONFIRMED':
+                db['seq'] = int(db.get('seq', 0)) + 1
+                rec['resident_no'] = '10K-%04d' % db['seq']
+            units.append(rec)
+            save_db(db)
+        return {
+            'ok': True, 'unit': rec, 'dong': dong,
+            'dong_counts': dong_counts(units),
+            'floor_range': [v['min_floor'], v['max_floor']],
+        }
 
     if action == 'admin.revoke':
         require_admin(payload, headers)

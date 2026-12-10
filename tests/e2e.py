@@ -15,9 +15,11 @@
   7) 모바일 390×844 / PC 1440×900 레이아웃 겹침 0, 가로 넘침 0
   8) 내 호수 찾기 부분 검색(자동완성) — 이름·역할 일부, 탭/키보드 선택, 정확 일치 없을 때 안내
   9) 역할·가져올 것 둘 다 미입력 → 안내 창 표시 · 신청 차단
+ 10) 관리자 댓글 간편 입주 — 부족한 동 자동 선택 · 빈 호실 랜덤 배정 · 1인 1세대 차단 · 동 지정/층 범위/임시 대기 · 금칙 표현 경고
 """
 import argparse
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -1136,6 +1138,191 @@ def run_defense(pw, base, defense_base, backends):
         browser.close()
 
 
+def run_quick_assign(pw, base, backend):
+    """관리자 콘솔 — 댓글로 직업·도구만 남긴 팔로워 간편 입주(부족한 동 빈 호실 랜덤 배정)."""
+    print('\n=== [%s] 댓글 간편 입주(부족한 동 랜덤 배정) ===' % backend)
+    tag = '[%s] ' % backend
+    browser = pw.chromium.launch(args=['--no-sandbox'])
+    ctx = browser.new_context(viewport={'width': 1440, 'height': 900})
+    ctx.route('https://cdn.jsdelivr.net/**', lambda route: route.abort())
+    page = ctx.new_page()
+
+    def accept(dialog):
+        dialog.accept()
+
+    page.on('dialog', accept)
+    open_admin(page, base, backend)
+    login(page, ADMIN_PW)
+    page.wait_for_selector('#dash-view:not([hidden])')
+    page.wait_for_selector('#qa-dongs .qa-dong', timeout=15000)
+
+    def rows():
+        return page.evaluate("async () => DB.adminList('ALL')")
+
+    def find(handle):
+        return next((u for u in rows() if u['handle'] == handle), None)
+
+    def counts():
+        return page.evaluate("async () => DB.dongCounts(await DB.adminList('ALL'))")
+
+    check(tag + '간편 입주 패널 표시', page.is_visible('#quick-assign'))
+    check(tag + '동별 현황 칩 10개(A~J)', page.locator('#qa-dongs .qa-dong').count() == 10,
+          page.locator('#qa-dongs .qa-dong').count())
+    check(tag + '동 지정 기본값 = 자동(부족한 동 우선)',
+          page.eval_on_selector('#qa-dong', 'el => el.value') == '',
+          page.eval_on_selector('#qa-dong', 'el => el.value'))
+    check(tag + '입주 처리 기본값 = 정식 입주',
+          page.eval_on_selector('#qa-status', 'el => el.value') == 'CONFIRMED',
+          page.eval_on_selector('#qa-status', 'el => el.value'))
+
+    before = counts()
+    least = sorted([d for d, v in before.items() if v == min(before.values())])
+    chips_least = page.eval_on_selector_all(
+        '#qa-dongs .qa-dong.least', 'els => els.map(e => e.querySelector("b").textContent)')
+    check(tag + '가장 적은 동 표시가 실제 최소 동과 일치', sorted(chips_least) == least, (chips_least, least))
+
+    # ---------- 1) 자동 동 + 정식 입주 ----------
+    page.fill('#qa-handle', '@qa_first')
+    page.fill('#qa-role', '전기기사 / 드라이버')
+    page.click('#btn-qa-assign')
+    page.wait_for_selector('#qa-result:not([hidden])', timeout=20000)
+    first = find('@qa_first')
+    check(tag + '자동 배정 · 정식 입주로 등록', bool(first) and first['status'] == 'CONFIRMED',
+          first and first['status'])
+    check(tag + '입주번호 10K-#### 발급', bool(first) and re.match(r'^10K-\d{4}$', first.get('resident_no') or ''),
+          first and first.get('resident_no'))
+    check(tag + '가장 적은 동(자동)에 배정', bool(first) and first['dong'] in least, (first and first['dong'], least))
+    unit_text = '%s동 %s층 %s호' % (first['dong'], first['floor'], first['unit']) if first else ''
+    check(tag + '결과 카드에 배정 호수·입주번호 표시',
+          bool(first) and unit_text in page.inner_text('#qa-result') and first['resident_no'] in page.inner_text('#qa-result'),
+          unit_text)
+    check(tag + '배정 뒤 입력칸이 비워져 연속 입력 가능',
+          page.input_value('#qa-handle') == '' and page.input_value('#qa-role') == '',
+          (page.input_value('#qa-handle'), page.input_value('#qa-role')))
+    after = counts()
+    check(tag + '동별 카운트가 +1 갱신', after[first['dong']] == before[first['dong']] + 1,
+          (before[first['dong']], after[first['dong']]))
+    check(tag + '목록에도 새 세대가 나타남',
+          any(r['id'] == first['id'] for r in rows()), first['unit_code'] if first else None)
+
+    # ---------- 2) 1인 1세대 — 같은 핸들 차단 ----------
+    page.fill('#qa-handle', 'qa_first')  # @ 없이 넣어도 같은 사람으로 본다
+    page.fill('#qa-role', '다른 역할 / 다른 도구')
+    page.click('#btn-qa-assign')
+    page.wait_for_selector('#qa-error:not([hidden])', timeout=10000)
+    err = page.inner_text('#qa-error')
+    check(tag + '1인 1세대 · 같은 핸들 재배정 차단', '이미' in err and '1인 1세대' in err, err[:120])
+    check(tag + '차단 안내에 기존 동·호수 표시', unit_text in err, err[:160])
+    dup = [u for u in rows() if u['handle'] == '@qa_first']
+    check(tag + '중복 시 새 세대가 생기지 않음', len(dup) == 1, len(dup))
+
+    # ---------- 3) 동 지정 + 임시 대기 ----------
+    page.select_option('#qa-dong', 'E')
+    page.select_option('#qa-status', 'PENDING')
+    page.fill('#qa-handle', '@qa_pending')
+    page.fill('#qa-role', '경비원 / 손전등')
+    page.click('#btn-qa-assign')
+    page.wait_for_function(
+        "() => { const el = document.querySelector('#qa-result'); return el && !el.hidden && el.textContent.indexOf('임시 대기') !== -1; }",
+        timeout=20000)
+    pend = find('@qa_pending')
+    check(tag + '동 지정대로 E동 배정', bool(pend) and pend['dong'] == 'E', pend and pend['dong'])
+    check(tag + '임시 대기(PENDING) · 입주번호 없음',
+          bool(pend) and pend['status'] == 'PENDING' and not pend.get('resident_no'),
+          pend and (pend['status'], pend.get('resident_no')))
+    check(tag + '결과 카드에 임시 대기로 표시', '임시 대기' in page.inner_text('#qa-result'))
+    check(tag + '임시 대기 탭 카운트 반영', int(page.inner_text('#tab-pending')) >= 1, page.inner_text('#tab-pending'))
+
+    # ---------- 4) 층 범위(로열층 90~100F) ----------
+    page.select_option('#qa-dong', '')
+    page.select_option('#qa-status', 'CONFIRMED')
+    page.select_option('#qa-range', '90-100')
+    page.fill('#qa-handle', '@qa_royal')
+    page.fill('#qa-role', '판사 / 태양광 발전기')
+    page.click('#btn-qa-assign')
+    page.wait_for_function(
+        "() => { const el = document.querySelector('#qa-result'); return el && !el.hidden && el.textContent.indexOf('@qa_royal') !== -1; }",
+        timeout=20000)
+    royal = find('@qa_royal')
+    check(tag + '층 범위 지정(90~100F)을 지킴', bool(royal) and 90 <= royal['floor'] <= 100,
+          royal and royal['floor'])
+    page.select_option('#qa-range', '1-100')
+
+    # ---------- 5) 입력값 검증 ----------
+    page.fill('#qa-handle', '@a')
+    page.fill('#qa-role', '판사 / 태양광 발전기')
+    page.click('#btn-qa-assign')
+    page.wait_for_selector('#qa-error:not([hidden])', timeout=10000)
+    check(tag + '짧은 핸들 → 아이디 안내', '아이디' in page.inner_text('#qa-error'),
+          page.inner_text('#qa-error')[:100])
+    page.fill('#qa-handle', '@qa_short')
+    page.fill('#qa-role', 'x')
+    page.click('#btn-qa-assign')
+    page.wait_for_selector('#qa-error:not([hidden])', timeout=10000)
+    check(tag + '짧은 역할(1자) → 역할 안내', '2~60자' in page.inner_text('#qa-error'),
+          page.inner_text('#qa-error')[:100])
+    check(tag + '입력 오류 시 세대가 생기지 않음', find('@qa_short') is None)
+
+    # ---------- 6) 금칙 표현 경고 — 취소하면 배정하지 않는다 ----------
+    page.remove_listener('dialog', accept)
+    page.once('dialog', lambda d: d.dismiss())
+    page.fill('#qa-handle', '@qa_bad')
+    page.fill('#qa-role', '포주 / 이쁜언니')
+    page.click('#btn-qa-assign')
+    time.sleep(0.8)
+    check(tag + '금칙 표현 → 경고 창에서 취소하면 배정 안 됨', find('@qa_bad') is None)
+
+    seen = {}
+
+    def capture(dialog):
+        seen['text'] = dialog.message
+        dialog.accept()
+
+    page.once('dialog', capture)
+    page.click('#btn-qa-assign')
+    page.wait_for_function(
+        "() => { const el = document.querySelector('#qa-result'); return el && !el.hidden && el.textContent.indexOf('@qa_bad') !== -1; }",
+        timeout=20000)
+    page.on('dialog', accept)
+    check(tag + '금칙 표현 경고 문구에 걸린 단어 표시', '포주' in (seen.get('text') or '') and '제재' in (seen.get('text') or ''),
+          (seen.get('text') or '')[:120].replace('\n', ' | '))
+    bad = find('@qa_bad')
+    check(tag + '경고에서 확인하면 그대로 배정(관리자 판단)', bool(bad) and bad['status'] == 'CONFIRMED',
+          bad and bad['status'])
+
+    # ---------- 7) 모바일 390×844 레이아웃 ----------
+    shot(page, 'admin-quick-assign-%s' % backend)
+    ctx.close()
+
+    mctx = browser.new_context(viewport={'width': 390, 'height': 844})
+    mctx.route('https://cdn.jsdelivr.net/**', lambda route: route.abort())
+    mp = mctx.new_page()
+    mp.on('dialog', lambda d: d.accept())
+    loaded = False
+    for _ in range(3):
+        try:
+            open_admin(mp, base, backend)
+            loaded = True
+            break
+        except Exception as err:  # 느린 네트워크·재로딩으로 한 번에 못 뜰 수 있다
+            print('  재시도(관리자 페이지 로드):', str(err)[:80])
+    check(tag + '모바일 관리자 페이지 로드', loaded)
+    login(mp, ADMIN_PW)
+    mp.wait_for_selector('#dash-view:not([hidden])', timeout=15000)
+    mp.wait_for_selector('#qa-dongs .qa-dong', timeout=15000)
+    check_layout(mp, ['.qa-card', '.admin-toolbar', '.admin-list'], '[%s] 모바일 간편입주' % backend)
+    box = mp.evaluate("""() => {
+        const el = document.querySelector('#btn-qa-assign');
+        const r = el.getBoundingClientRect();
+        return { left: r.left, right: r.right, vw: window.innerWidth, sw: document.documentElement.scrollWidth };
+    }""")
+    check('[%s] 모바일에서 배정 버튼이 화면 안에 들어옴' % backend,
+          box['left'] >= 0 and box['right'] <= box['vw'] + 1 and box['sw'] <= box['vw'] + 1, box)
+    shot(mp, 'mobile-admin-quick-assign-%s' % backend)
+    mctx.close()
+    browser.close()
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--backend', default='all', choices=['all', 'mock', 'local'])
@@ -1158,6 +1345,7 @@ def main():
                 run_desktop(pw, base, backend)
                 run_admin_mobile_layout(pw, base, backend)
                 run_suggest(pw, base, backend)
+                run_quick_assign(pw, base, backend)
             run_defense(pw, base, defense_base, backends)
 
     total = len(RESULTS)

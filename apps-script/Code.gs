@@ -126,6 +126,33 @@ function requireAdmin_(body) {
   if (String(key) !== String(getAdminKey_())) fail_('ADMIN_DENIED');
 }
 
+var DONGS_ = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'];
+
+function dongCounts_(rows) {
+  var counts = {};
+  DONGS_.forEach(function (d) { counts[d] = 0; });
+  rows.forEach(function (r) {
+    if ((r.status === 'PENDING' || r.status === 'CONFIRMED') && counts[r.dong] != null) counts[r.dong] += 1;
+  });
+  return counts;
+}
+
+function normalizeAssignment_(body) {
+  var handle = normalizeHandle_(body.handle);
+  if (!/^@[a-z0-9._]{2,30}$/.test(handle)) fail_('INVALID_HANDLE');
+  var role = normalizeRole_(body.role);
+  if (role.length < 2 || role.length > 60) fail_('INVALID_ROLE');
+  var status = String(body.status || 'CONFIRMED').trim().toUpperCase();
+  if (status !== 'PENDING' && status !== 'CONFIRMED' && status !== '') fail_('INVALID_STATUS');
+  if (!status) status = 'CONFIRMED';
+  var dong = String(body.dong || '').trim().toUpperCase();
+  if (dong && DONGS_.indexOf(dong) === -1) fail_('INVALID_DONG');
+  var minFloor = parseInt(body.minFloor == null ? 1 : body.minFloor, 10);
+  var maxFloor = parseInt(body.maxFloor == null ? 100 : body.maxFloor, 10);
+  if (!(minFloor >= 1 && maxFloor <= 100 && minFloor <= maxFloor)) fail_('INVALID_FLOOR');
+  return { handle: handle, role: role, status: status, dong: dong, minFloor: minFloor, maxFloor: maxFloor };
+}
+
 /* ---------------- 라우팅 ---------------- */
 function route_(body) {
   var action = body.action || '';
@@ -250,6 +277,57 @@ function route_(body) {
       return { ok: true, mode: mode, count: target.length };
     } finally {
       lock3.releaseLock();
+    }
+  }
+
+  if (action === 'admin.assign') {
+    requireAdmin_(body);
+    var v = normalizeAssignment_(body);
+    var lockA = LockService.getScriptLock();
+    lockA.waitLock(20000);
+    try {
+      var rowsA = readRows_();
+      var aliveA = rowsA.filter(function (r) { return r.status === 'PENDING' || r.status === 'CONFIRMED'; });
+      var oldA = aliveA.filter(function (r) { return r.handle === v.handle; })[0];
+      if (oldA) return { ok: false, code: 'HANDLE_TAKEN', existing: publicRow_(oldA) };
+
+      var countsA = dongCounts_(rowsA);
+      var dongA = v.dong;
+      if (!dongA) {
+        var leastA = Math.min.apply(null, DONGS_.map(function (d) { return countsA[d]; }));
+        var tiesA = DONGS_.filter(function (d) { return countsA[d] === leastA; });
+        dongA = tiesA[Math.floor(Math.random() * tiesA.length)];
+      }
+      var takenA = {};
+      aliveA.forEach(function (r) { takenA[r.unit_code] = true; });
+      var freeA = [];
+      for (var f = v.minFloor; f <= v.maxFloor; f++) {
+        for (var n = 1; n <= 10; n++) {
+          if (!takenA[dongA + '-' + f + '-' + n]) freeA.push({ floor: f, unit: n });
+        }
+      }
+      if (!freeA.length) fail_('NO_UNIT');
+      var pickA = freeA[Math.floor(Math.random() * freeA.length)];
+      var codeA = dongA + '-' + pickA.floor + '-' + pickA.unit;
+      var noA = '';
+      if (v.status === 'CONFIRMED') noA = '10K-' + ('0000' + (maxSeq_(rowsA) + 1)).slice(-4);
+      var recA = {
+        id: 'ap_' + Utilities.getUuid().slice(0, 12),
+        unit_code: codeA, dong: dongA, floor: pickA.floor, unit: pickA.unit,
+        handle: v.handle, role: v.role, grade: gradeOf_(pickA.floor),
+        status: v.status, resident_no: noA,
+        created_at: nowIso_(),
+        confirmed_at: v.status === 'CONFIRMED' ? nowIso_() : '',
+        revoked_at: ''
+      };
+      sheet_().appendRow(HEADER.map(function (k) { return recA[k] == null ? '' : recA[k]; }));
+      return {
+        ok: true, unit: recA, dong: dongA,
+        dong_counts: dongCounts_(rowsA.concat([recA])),
+        floor_range: [v.minFloor, v.maxFloor]
+      };
+    } finally {
+      lockA.releaseLock();
     }
   }
 

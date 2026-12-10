@@ -394,6 +394,151 @@ begin
 end;
 $$;
 
+-- 관리자 대리 배정 — 댓글로 직업·도구만 남긴 팔로워를 관리자가 바로 입주시킨다.
+--  · 동을 지정하지 않으면 살아있는 세대(PENDING+CONFIRMED)가 가장 적은 동을 고르고(동률이면 랜덤),
+--    그 동의 빈 호실 중 하나를 랜덤으로 뽑아 배정한다.
+--  · 공개 apply_unit 과 달리 기기·IP 제한을 타지 않는다(관리자 비밀번호 인증).
+--  · 1인 1세대: 같은 핸들이 이미 있으면 ok=false + existing(기존 세대)을 돌려준다.
+create or replace function public.admin_assign(
+  p_key text, p_handle text, p_role text,
+  p_dong text default null, p_status text default 'CONFIRMED',
+  p_min_floor int default 1, p_max_floor int default 100
+) returns jsonb
+language plpgsql security definer set search_path = public
+as $_admin_assign$
+declare
+  v_handle text := lower(regexp_replace(coalesce(p_handle, ''), '\s', '', 'g'));
+  v_role   text := btrim(regexp_replace(coalesce(p_role, ''), '\s+', ' ', 'g'));
+  v_dong   text := upper(btrim(coalesce(p_dong, '')));
+  v_status text := upper(btrim(coalesce(p_status, 'CONFIRMED')));
+  v_min    int  := coalesce(p_min_floor, 1);
+  v_max    int  := coalesce(p_max_floor, 100);
+  v_floor  int;
+  v_unit   int;
+  v_code   text;
+  v_grade  text;
+  v_rec    public.units;
+  v_old    public.units;
+  v_dongs  jsonb;
+  i        int;
+begin
+  if not public.is_admin(p_key) then
+    raise exception 'ADMIN_DENIED';
+  end if;
+
+  if v_handle <> '' and left(v_handle, 1) <> '@' then
+    v_handle := '@' || v_handle;
+  end if;
+  if v_handle !~ '^@[a-z0-9._]{2,30}$' then
+    raise exception 'INVALID_HANDLE';
+  end if;
+  if char_length(v_role) < 2 or char_length(v_role) > 60 then
+    raise exception 'INVALID_ROLE';
+  end if;
+  if v_status not in ('PENDING', 'CONFIRMED') then
+    raise exception 'INVALID_STATUS';
+  end if;
+  if v_min < 1 or v_max > 100 or v_min > v_max then
+    raise exception 'INVALID_FLOOR';
+  end if;
+  if v_dong <> '' and v_dong !~ '^[A-J]$' then
+    raise exception 'INVALID_DONG';
+  end if;
+
+  -- 1인 1세대 — 살아있는 세대가 이미 있으면 그 세대를 알려주고 끝낸다.
+  select * into v_old from public.units
+   where handle = v_handle and status in ('PENDING', 'CONFIRMED')
+   limit 1;
+  if v_old.id is not null then
+    return jsonb_build_object('ok', false, 'code', 'HANDLE_TAKEN', 'existing', to_jsonb(v_old));
+  end if;
+
+  -- 동별 살아있는 세대 수 (화면 표시용으로 함께 돌려준다)
+  select jsonb_object_agg(c.d, c.cnt) into v_dongs
+    from (
+      select x.d, count(u.id) as cnt
+        from unnest(array['A','B','C','D','E','F','G','H','I','J']) as x(d)
+        left join public.units u
+          on u.dong = x.d and u.status in ('PENDING', 'CONFIRMED')
+       group by x.d
+    ) c;
+
+  -- 동 자동 선택 — 살아있는 세대가 가장 적은 동 (동률이면 랜덤)
+  if v_dong = '' then
+    select c.d into v_dong
+      from (
+        select x.d, count(u.id) as cnt
+          from unnest(array['A','B','C','D','E','F','G','H','I','J']) as x(d)
+          left join public.units u
+            on u.dong = x.d and u.status in ('PENDING', 'CONFIRMED')
+         group by x.d
+      ) c
+     order by c.cnt asc, random()
+     limit 1;
+  end if;
+
+  -- 같은 아이디로 동시에 두 번 들어와도 한 번만 통과하도록 직렬화
+  perform pg_advisory_xact_lock(hashtextextended('lastapt10k-assign:' || v_handle, 0));
+
+  for i in 1..12 loop
+    select f, un into v_floor, v_unit
+      from (
+        select f, un
+          from generate_series(v_min, v_max) as f
+          cross join generate_series(1, 10) as un
+         where not exists (
+           select 1 from public.units u
+            where u.unit_code = v_dong || '-' || f || '-' || un
+              and u.status in ('PENDING', 'CONFIRMED')
+         )
+      ) free
+     order by random()
+     limit 1;
+
+    if v_floor is null then
+      raise exception 'NO_UNIT';
+    end if;
+
+    v_code  := v_dong || '-' || v_floor || '-' || v_unit;
+    v_grade := case when v_floor >= 90 then 'ROYAL' when v_floor >= 50 then 'MIDDLE' else 'BASE' end;
+
+    begin
+      insert into public.units (
+        unit_code, dong, floor, unit, handle, role, grade, status, confirmed_at, resident_no
+      ) values (
+        v_code, v_dong, v_floor, v_unit, v_handle, v_role, v_grade, v_status,
+        case when v_status = 'CONFIRMED' then now() else null end,
+        case when v_status = 'CONFIRMED'
+             then '10K-' || lpad(nextval('public.resident_seq')::text, 4, '0')
+             else null end
+      )
+      returning * into v_rec;
+
+      return jsonb_build_object(
+        'ok', true,
+        'unit', to_jsonb(v_rec),
+        'dong', v_dong,
+        'dong_counts', v_dongs,
+        'floor_range', jsonb_build_array(v_min, v_max)
+      );
+    exception
+      when unique_violation then
+        -- 방금 다른 요청이 그 호수를 채 갔거나 같은 핸들이 먼저 들어왔다 → 다시 뽑는다.
+        select * into v_old from public.units
+         where handle = v_handle and status in ('PENDING', 'CONFIRMED') limit 1;
+        if v_old.id is not null then
+          return jsonb_build_object('ok', false, 'code', 'HANDLE_TAKEN', 'existing', to_jsonb(v_old));
+        end if;
+        if i >= 12 then
+          raise exception 'ASSIGN_BUSY';
+        end if;
+    end;
+  end loop;
+
+  raise exception 'ASSIGN_BUSY';
+end;
+$_admin_assign$;
+
 create or replace function public.admin_stats(p_key text)
 returns jsonb
 language plpgsql security definer set search_path = public
@@ -420,6 +565,7 @@ grant execute on function public.admin_approve(text, uuid[]) to anon, authentica
 grant execute on function public.admin_revoke(text, uuid[], text) to anon, authenticated;
 grant execute on function public.admin_stats(text) to anon, authenticated;
 grant execute on function public.admin_reset_ip_limit(text, text) to anon, authenticated;
+grant execute on function public.admin_assign(text, text, text, text, text, int, int) to anon, authenticated;
 
 grant execute on function public.apply_unit(text, int, int, text, text) to anon, authenticated;
 grant execute on function public.apply_quota() to anon, authenticated;
