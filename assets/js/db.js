@@ -49,6 +49,7 @@
     NOT_FOUND: '해당 아이디로 신청된 입주권이 없습니다.',
     ADMIN_DENIED: '관리자 비밀번호가 맞지 않습니다.',
     NOT_PENDING: '이미 처리된 신청입니다. 목록을 새로고침해 주세요.',
+    NOT_ACTIVE: '회수된 세대는 수정할 수 없습니다. 다시 입주시킨 뒤 수정해 주세요.',
     IP_LIMIT: '같은 인터넷에서 오늘 신청이 너무 많았습니다. 24시간 뒤에 다시 시도해 주세요.',
     INVALID_DONG: '존재하지 않는 동입니다.',
     INVALID_STATUS: '입주 처리 방식(정식·임시)을 확인해 주세요.',
@@ -218,6 +219,19 @@
     return { handle: handle, role: role, status: status, dong: dong, minFloor: minFloor, maxFloor: maxFloor };
   }
 
+  // 관리자 입주민 정보 수정 입력값 정리·검증 — 역할 변경 + 호실 이동 (모든 저장소 공통 규칙).
+  var UNIT_CODE_RE = /^[A-J]-(100|[1-9][0-9]?)-(10|[1-9])$/;
+  function normalizeResidentEdit(payload) {
+    var p = payload || {};
+    var id = String(p.id || '').trim();
+    if (!id) throw err('NOT_FOUND');
+    var role = normalizeRole(p.role);
+    if (role.length < 2 || role.length > 60) throw err('INVALID_ROLE');
+    var code = String(p.unitCode || '').trim().toUpperCase();
+    if (code && !UNIT_CODE_RE.test(code)) throw err('INVALID_UNIT');
+    return { id: id, role: role, unitCode: code };
+  }
+
   /* ---------------- IP 제한 공통 ---------------- */
   // 같은 IP에서 최근 24시간 동안 성공한 신청 수. 0 이면 제한 없음.
   var IP_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -362,6 +376,33 @@
         });
       });
     },
+    // 역할 변경 + 호실 이동 — 입주번호·상태·확정일은 그대로 두고 한 행만 고친다.
+    adminUpdateResident: function (payload) {
+      var self = this;
+      return new Promise(function (resolve) {
+        var v = normalizeResidentEdit(payload);
+        var db = self._read();
+        var u = db.units.filter(function (x) { return x.id === v.id; })[0];
+        if (!u) throw err('NOT_FOUND');
+        if (u.status === 'REVOKED') throw err('NOT_ACTIVE');
+        var from = u.unit_code, moved = false;
+        if (v.unitCode && v.unitCode !== u.unit_code) {
+          if (db.units.some(function (x) { return x.unit_code === v.unitCode && x.id !== u.id && isAlive(x); })) {
+            throw err('UNIT_TAKEN');
+          }
+          var parts = v.unitCode.split('-');
+          u.unit_code = v.unitCode;
+          u.dong = parts[0];
+          u.floor = parseInt(parts[1], 10);
+          u.unit = parseInt(parts[2], 10);
+          u.grade = gradeOf(u.floor);
+          moved = true;
+        }
+        u.role = v.role;
+        self._write(db);
+        resolve({ ok: true, unit: Object.assign({}, u), moved: moved, from_unit: from });
+      });
+    },
     adminRevoke: function (ids, mode) {
       var self = this, db = self._read();
       var set = ids || [];
@@ -426,7 +467,13 @@
           status: v.status, minFloor: v.minFloor, maxFloor: v.maxFloor
         });
       },
-      adminRevoke: function (ids, mode) { return this._call('admin.revoke', { ids: ids, mode: mode || 'revoke' }); }
+      adminRevoke: function (ids, mode) { return this._call('admin.revoke', { ids: ids, mode: mode || 'revoke' }); },
+      adminUpdateResident: function (payload) {
+        var v = normalizeResidentEdit(payload);
+        return this._call('admin.update_resident', {
+          id: v.id, role: v.role, unit_code: v.unitCode || null
+        });
+      }
     };
   }
 
@@ -522,6 +569,16 @@
           p_max_floor: v.maxFloor
         });
       },
+      // 역할 변경 + 호실 이동 — 서버 RPC(admin_update_resident)가 공실 확인·원자적 UPDATE 를 맡는다.
+      adminUpdateResident: function (payload) {
+        var v = normalizeResidentEdit(payload);
+        return this._rpc('admin_update_resident', {
+          p_key: this.key,
+          p_id: v.id,
+          p_role: v.role,
+          p_unit_code: v.unitCode || null
+        });
+      },
       adminRevoke: function (ids, mode) {
         return this._rpc('admin_revoke', { p_key: this.key, p_ids: ids, p_mode: mode || 'revoke' });
       }
@@ -574,7 +631,13 @@
           status: v.status, minFloor: v.minFloor, maxFloor: v.maxFloor
         });
       },
-      adminRevoke: function (ids, mode) { return this._call('admin.revoke', { ids: ids, mode: mode || 'revoke' }); }
+      adminRevoke: function (ids, mode) { return this._call('admin.revoke', { ids: ids, mode: mode || 'revoke' }); },
+      adminUpdateResident: function (payload) {
+        var v = normalizeResidentEdit(payload);
+        return this._call('admin.update_resident', {
+          id: v.id, role: v.role, unit_code: v.unitCode || null
+        });
+      }
     };
   }
 
@@ -630,6 +693,7 @@
     adminApprove: function (ids) { return adapter.adminApprove(ids); },
     adminAssign: function (payload) { return adapter.adminAssign(payload); },
     adminRevoke: function (ids, mode) { return adapter.adminRevoke(ids, mode); },
+    adminUpdateResident: function (payload) { return adapter.adminUpdateResident(payload); },
     adminKey: function () { return adapter.key || ''; },
     setAdminKey: function (k) { adapter.key = k || ''; return DB; },
     resetMock: function () {

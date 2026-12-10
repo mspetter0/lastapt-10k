@@ -31,6 +31,7 @@ lastapt-10k/
 │  ├─ local_server.py         # 로컬 테스트 서버 (정적 파일 + /api)
 │  └─ config.example.json     # 복사해서 config.json 으로 (로컬 관리자 비밀번호)
 ├─ supabase/schema.sql        # Supabase 테이블·RLS·RPC 함수 (IP 제한 포함)
+├─ supabase/admin_update_resident.sql # 관리자 역할 수정·호실 이동 RPC
 ├─ supabase/game_scores.sql   # 생존 게임 실시간 랭킹 테이블·RLS·submit_game_score RPC
 ├─ apps-script/Code.gs        # Google Sheets 백엔드
 └─ tests/e2e.py               # Playwright E2E (mock 198개 · local 200개 체크)
@@ -117,6 +118,7 @@ window.LASTAPT_CONFIG = {
 - IP는 Supabase 게이트웨이가 붙이는 `sb-forwarded-for` 헤더로 읽습니다(`request_client_ip()`). 클라이언트가 `X-Forwarded-For`를 위조해도 실제 IP로 판정되는 것을 확인했습니다. 계산·기록은 DB 안(`apply_unit_core`)에서만 하며, `apply_unit_core`·`request_client_ip`는 anon 실행 권한이 없어 직접 호출로 우회할 수 없습니다.
 - **한도 바꾸기** (관리자 SQL): `update public.app_config set apply_max_per_day = 5;` — `0`이면 제한 없음.
 - **관리자 대리 배정(댓글 간편 입주)**: 관리자 페이지의 「⚡ 댓글 간편 입주」 패널을 쓰거나, SQL에서는 `select public.admin_assign('<관리자키>', '@핸들', '직업 / 도구', null, 'CONFIRMED');` (동을 직접 고르려면 4번째 인자에 `'D'`, 층 범위는 6·7번째 인자 1~100). 같은 핸들이 이미 있으면 `{ok:false, code:'HANDLE_TAKEN', existing:{…}}`를 돌려줍니다.
+- **역할 · 호실(이사) 수정**: 콘솔 각 행의 `수정` 버튼 또는 SQL `select public.admin_update_resident('<관리자키>', '<행 uuid>', '직업 / 도구', null);` — 호실을 옮길 때는 4번째 인자에 `'E-72-3'` 형식을 줍니다. 역할만 바꾸면 입주번호·확정일·핸들이 그대로 유지되고, 호실 이동은 **비어 있는 호실만** 되며 사용 중이면 `UNIT_TAKEN`, 회수된 세대는 `NOT_ACTIVE`로 막힙니다. `game_scores` 는 입주번호 기준이라 이동해도 순위가 끊기지 않습니다.
 - **가족·매장이 같은 와이파이를 써서 막혔을 때**: 안내 창에 표시된 IP를 받아 `select public.admin_reset_ip_limit('<관리자키>', '1.2.3.4');` 로 그 IP 기록만 지우면 바로 다시 신청할 수 있습니다. (전체 기록은 `select ip, count(*) from public.apply_attempts where created_at > now() - interval '24 hours' group by ip;`)
 - 기록은 `apply_attempts`(IP·아이디·호수·시각)에만 남고 공개되지 않습니다(RLS + 권한 회수). 7일이 지난 기록은 신청할 때 자동 정리됩니다.
 - 로컬 서버는 `server/config.json` 의 `applyMaxPerDay`(기본 3, `LASTAPT_IP_LIMIT` 환경변수로 덮어쓰기)를 씁니다. `X-Forwarded-For`가 있으면 마지막 홉을 접속 IP로 봅니다(테스트용).
@@ -188,6 +190,10 @@ window.LASTAPT_CONFIG = { backend: 'gas', gas: { url: 'https://script.google.com
   - **금칙 표현 경고** — 성인·유흥/마약/폭력·자해/혐오·차별/불법 홍보 단어가 역할에 있으면 경고 후 관리자 확인을 받음
   - 공개 신청(`apply_unit`)의 **기기·IP 24시간 제한을 타지 않아** 여러 명을 연속 처리 가능
   - Supabase 는 서버 RPC `admin_assign`(동 선택·호실 추첨·입주번호 발급을 한 트랜잭션에서 처리)
+- **역할 · 호실 수정 (2026-12-10~)**: 목록 각 행의 `수정` 버튼으로 직업·도구를 고치거나 비어 있는 호실로 옮깁니다.
+  - **역할만 수정** — 입주번호·확정일·아이디·등급은 그대로, `role` 만 바뀝니다. 금칙 표현은 간편 입주와 같은 경고를 띄웁니다.
+  - **호실 이동** — `호실 옮기기`를 켜고 동·층·호를 고릅니다. 목표 호실이 **공실일 때만** 되고, 이미 세대가 있으면 「이미 신청·입주된 호수입니다」로 막힙니다. 옮겨도 입주번호는 유지되고 등급만 새 층 기준으로 다시 계산됩니다.
+  - 회수된 세대는 수정할 수 없고(`NOT_ACTIVE`), Supabase 는 서버 RPC `admin_update_resident` 가 행 잠금 + 공실 확인 + 한 행 UPDATE 를 원자적으로 처리합니다(RLS·관리자 키 검증 유지).
 
 ## 9. 공개 사이트 화면 구성
 
@@ -208,7 +214,7 @@ window.LASTAPT_CONFIG = { backend: 'gas', gas: { url: 'https://script.google.com
 ## 10. 테스트
 
 ```bash
-python3 tests/e2e.py            # mock + local 두 백엔드, 398개 체크
+python3 tests/e2e.py            # mock + local 두 백엔드, 494개 체크 (mock 246 · local 248)
 python3 tests/supabase_smoke.py # 실제 Supabase 연결 스모크 (비파괴, 19개 체크)
 python3 tests/e2e.py --backend local
 ```
@@ -218,6 +224,7 @@ python3 tests/e2e.py --backend local
 새 UI: 3D 지도 렌더·드래그 회전·101F 표시·호수 검색 → 등급 카드 강조(100층 중 25층) → 마일스톤 3단계 → 역할 분류/집계 → 안내 봇 안내 → 중복 신청 안내 유지.
 `내 호수 찾기` 부분 검색: 2글자 이상 → 이름(핸들)·역할 일부 일치 추천 목록(동·층·호수 + 정식/대기 뱃지) → 탭/↓·Enter 로 즉시 조회 → 정확 일치가 없으면 1건은 바로 열고 여러 건은 목록 안내 → 회수된 입주자는 제외.
 **관리자 댓글 간편 입주**: 동별 현황 칩(가장 적은 동 강조) → 자동 배정(최소 동·랜덤 호실) → 정식 입주·입주번호 발급 → 동별 카운트 +1·목록 반영 → 같은 핸들( `@` 생략 포함) 1인 1세대 차단 + 기존 세대 안내 → 동 지정(E동)·임시 대기(입주번호 없음) → 층 범위 90~100F 준수 → 짧은 핸들·역할 안내 → 금칙 표현 경고(취소 시 배정 0건, 확인 시 배정) → 모바일 390×844 레이아웃 겹침·가로 넘침 0.
+**관리자 역할·호실 수정**: 수정 창이 현재 역할로 채워짐 → 역할 변경(`소방관 / 소화기`)·목록 반영 → 입주번호·호실·상태 유지 → 호실 이동(`I-55-1`)·등급 재계산(MIDDLE) → 입주번호·역할 유지 → 사용 중인 호실로 이동 차단(DB 무변경) → 회수 세대 수정 거부(`NOT_ACTIVE`) → 모바일 390×844 수정 창이 화면 안에 들어옴 → 테스트 세대 정리.
 
 ## 11. 운영 주의
 

@@ -16,6 +16,7 @@
   8) 내 호수 찾기 부분 검색(자동완성) — 이름·역할 일부, 탭/키보드 선택, 정확 일치 없을 때 안내
   9) 역할·가져올 것 둘 다 미입력 → 안내 창 표시 · 신청 차단
  10) 관리자 댓글 간편 입주 — 부족한 동 자동 선택 · 빈 호실 랜덤 배정 · 1인 1세대 차단 · 동 지정/층 범위/임시 대기 · 금칙 표현 경고
+ 11) 관리자 입주민 정보 수정 — 역할 변경(입주번호 유지) · 공실로 호실 이동(등급 재계산) · 사용 중 호실 차단 · 회수 세대 차단 · 모바일 레이아웃
 """
 import argparse
 import os
@@ -1438,6 +1439,164 @@ def run_quick_assign(pw, base, backend):
     browser.close()
 
 
+def run_admin_edit(pw, base, backend):
+    """관리자 콘솔 — 입주민 역할(role) 수정과 호실(unit_code) 이동."""
+    print('\n=== [%s] 관리자 입주민 정보 수정(역할 · 호실) ===' % backend)
+    tag = '[%s] ' % backend
+    browser = pw.chromium.launch(args=['--no-sandbox'])
+    ctx = browser.new_context(viewport={'width': 1440, 'height': 900})
+    ctx.route('https://cdn.jsdelivr.net/**', lambda route: route.abort())
+    page = ctx.new_page()
+    page.on('dialog', lambda d: d.accept())
+    open_admin(page, base, backend)
+    login(page, ADMIN_PW)
+    page.wait_for_selector('#dash-view:not([hidden])')
+    page.wait_for_selector('#qa-dongs .qa-dong', timeout=15000)
+
+    token = str(int(time.time()))[-5:]
+    h1 = '@edit_a%s' % token
+    h2 = '@edit_b%s' % token
+
+    def rows():
+        return page.evaluate("async () => DB.adminList('ALL')")
+
+    def find(handle):
+        return next((u for u in rows() if u['handle'] == handle), None)
+
+    def row_locator(handle):
+        return page.locator('#admin-list .admin-row').filter(has_text=handle)
+
+    def open_edit(handle):
+        page.click('.tab[data-tab="CONFIRMED"]')
+        page.fill('#admin-search', handle)
+        page.wait_for_function(
+            "h => Array.from(document.querySelectorAll('#admin-list .admin-row')).some(r => r.textContent.indexOf(h) !== -1)",
+            arg=handle, timeout=15000)
+        row_locator(handle).locator('.btn-mini', has_text='수정').first.click()
+        page.wait_for_selector('#edit-modal:not([hidden])', timeout=10000)
+
+    # ---------- 준비: 테스트 세대 2개(같은 동·같은 층) ----------
+    created = page.evaluate("""async ({h1, h2}) => {
+        const a = await DB.adminAssign({handle: h1, role: '입주민 (미정)', status: 'CONFIRMED', dong: 'J', minFloor: 1, maxFloor: 1});
+        const b = await DB.adminAssign({handle: h2, role: '입주민 (미정)', status: 'CONFIRMED', dong: 'J', minFloor: 1, maxFloor: 1});
+        return [a && a.unit, b && b.unit];
+    }""", {'h1': h1, 'h2': h2})
+    check(tag + '수정 테스트용 정식 입주 2세대 생성', bool(created and created[0] and created[1]), created)
+    page.click('#btn-refresh')
+    page.wait_for_timeout(400)
+    page.click('.tab[data-tab="CONFIRMED"]')
+    first = find(h1)
+    second = find(h2)
+    check(tag + '입주 목록에 테스트 세대 표시', bool(first) and bool(second),
+          (first and first['unit_code'], second and second['unit_code']))
+
+    # ---------- 1) 역할만 수정 ----------
+    open_edit(h1)
+    check(tag + '수정 창이 현재 역할로 채워짐', page.input_value('#edit-role') == '입주민 (미정)',
+          page.input_value('#edit-role'))
+    check(tag + '수정 창에 입주번호·호실 표시',
+          first['resident_no'] in page.inner_text('#edit-sub') and first['unit_code'].split('-')[0] + '동' in page.inner_text('#edit-sub'),
+          page.inner_text('#edit-sub'))
+    check(tag + '호실 이동 칸은 기본으로 접혀 있음', not page.is_visible('#edit-unit-fields'))
+    page.fill('#edit-role', '소방관 / 소화기')
+    page.click('#btn-edit-save')
+    page.wait_for_selector('#edit-modal', state='hidden', timeout=15000)
+    page.wait_for_function(
+        "h => Array.from(document.querySelectorAll('#admin-list .admin-row')).some(r => r.textContent.indexOf(h) !== -1 && r.textContent.indexOf('소방관') !== -1)",
+        arg=h1, timeout=15000)
+    edited = find(h1)
+    check(tag + '역할 수정 반영(소방관 / 소화기)', edited and edited['role'] == '소방관 / 소화기', edited and edited['role'])
+    check(tag + '역할 수정 시 입주번호·호실·상태 유지',
+          edited and edited['resident_no'] == first['resident_no'] and edited['unit_code'] == first['unit_code']
+          and edited['status'] == 'CONFIRMED',
+          edited and (edited['resident_no'], edited['unit_code'], edited['status']))
+    check(tag + '목록 행에도 새 역할 표시', '소방관 / 소화기' in page.inner_text('#admin-list'),
+          row_locator(h1).inner_text()[:120].replace('\n', ' | '))
+
+    # ---------- 2) 호실 이동 ----------
+    free_rows = rows()
+    taken = {u['unit_code'] for u in free_rows if u['status'] in ('PENDING', 'CONFIRMED')}
+    target = next('I-55-%d' % n for n in range(1, 11) if 'I-55-%d' % n not in taken)
+    open_edit(h1)
+    page.check('#edit-move')
+    page.wait_for_selector('#edit-unit-fields', state='visible', timeout=5000)
+    page.select_option('#edit-dong', 'I')
+    page.fill('#edit-floor', '55')
+    page.select_option('#edit-unitno', target.split('-')[2])
+    page.click('#btn-edit-save')
+    page.wait_for_selector('#edit-modal', state='hidden', timeout=15000)
+    page.wait_for_function(
+        "h => Array.from(document.querySelectorAll('#admin-list .admin-row')).some(r => r.textContent.indexOf(h) !== -1 && r.textContent.indexOf('%s동 55층') !== -1)" % 'I',
+        arg=h1, timeout=15000)
+    moved = find(h1)
+    check(tag + '호실 이동 반영(%s)' % target, moved and moved['unit_code'] == target,
+          moved and moved['unit_code'])
+    check(tag + '이동 후 등급 재계산(55층 = 중층/MIDDLE)', moved and moved['grade'] == 'MIDDLE', moved and moved['grade'])
+    check(tag + '이동해도 입주번호·역할·상태 유지',
+          moved and moved['resident_no'] == first['resident_no'] and moved['role'] == '소방관 / 소화기'
+          and moved['status'] == 'CONFIRMED' and moved['handle'] == h1,
+          moved and (moved['resident_no'], moved['role'], moved['status']))
+
+    # ---------- 3) 이미 사용 중인 호실로는 이동 불가 ----------
+    open_edit(h1)
+    page.check('#edit-move')
+    page.select_option('#edit-dong', second['unit_code'].split('-')[0])
+    page.fill('#edit-floor', second['unit_code'].split('-')[1])
+    page.select_option('#edit-unitno', second['unit_code'].split('-')[2])
+    page.click('#btn-edit-save')
+    page.wait_for_selector('#edit-error:not([hidden])', timeout=15000)
+    err_text = page.inner_text('#edit-error')
+    check(tag + '사용 중인 호실로 이동 차단', '이미' in err_text or '호수' in err_text, err_text[:120])
+    still = find(h1)
+    check(tag + '차단된 이동은 DB 를 바꾸지 않음', still and still['unit_code'] == target, still and still['unit_code'])
+    page.click('#btn-edit-cancel')
+    page.wait_for_selector('#edit-modal', state='hidden', timeout=5000)
+
+    # ---------- 4) 회수된 세대는 수정 불가 ----------
+    page.evaluate("async (id) => DB.adminRevoke([id], 'revoke')", first['id'])
+    rejected = page.evaluate("""async (id) => {
+        try { await DB.adminUpdateResident({id: id, role: '다른 역할 / 도구'}); return 'OK'; }
+        catch (e) { return DB.errorCode(e); }
+    }""", first['id'])
+    check(tag + '회수된 세대 수정은 서버가 거부(NOT_ACTIVE)', rejected == 'NOT_ACTIVE', rejected)
+
+    # ---------- 5) 모바일 390×844 수정 창 (같은 세션·같은 저장소에서 확인) ----------
+    page.set_viewport_size({'width': 390, 'height': 844})
+    open_admin(page, base, backend)
+    page.wait_for_selector('#dash-view:not([hidden])', timeout=15000)
+    page.click('.tab[data-tab="CONFIRMED"]')
+    page.fill('#admin-search', h2)
+    page.wait_for_function(
+        "h => Array.from(document.querySelectorAll('#admin-list .admin-row')).some(r => r.textContent.indexOf(h) !== -1)",
+        arg=h2, timeout=15000)
+    page.locator('#admin-list .admin-row').filter(has_text=h2).locator('.btn-mini', has_text='수정').first.click()
+    page.wait_for_selector('#edit-modal:not([hidden])', timeout=10000)
+    page.check('#edit-move')
+    page.wait_for_selector('#edit-unit-fields', state='visible', timeout=5000)
+    box = page.evaluate("""() => {
+        const el = document.querySelector('.edit-card');
+        const r = el.getBoundingClientRect();
+        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom,
+                 vw: window.innerWidth, vh: window.innerHeight, sw: document.documentElement.scrollWidth };
+    }""")
+    check('[%s] 모바일에서 수정 창이 화면 안에 들어옴' % backend,
+          box['left'] >= 0 and box['right'] <= box['vw'] + 1 and box['top'] >= 0
+          and box['bottom'] <= box['vh'] + 1 and box['sw'] <= box['vw'] + 1, box)
+    shot(page, 'mobile-admin-edit-%s' % backend)
+    page.click('#btn-edit-cancel')
+    page.set_viewport_size({'width': 1440, 'height': 900})
+
+    # ---------- 정리: 테스트 세대 삭제 ----------
+    page.evaluate("""async ({ids}) => {
+        await DB.adminLogin('lastapt1010');
+        await DB.adminRevoke(ids, 'clear');
+    }""", {'ids': [first['id'], second['id']]})
+    leftover = [u for u in page.evaluate("async () => DB.adminList('ALL')") if u['handle'] in (h1, h2)]
+    check(tag + '테스트 세대 정리(목록에 남지 않음)', not leftover, [u['handle'] for u in leftover])
+    browser.close()
+
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--backend', default='all', choices=['all', 'mock', 'local'])
@@ -1461,6 +1620,7 @@ def main():
                 run_admin_mobile_layout(pw, base, backend)
                 run_suggest(pw, base, backend)
                 run_quick_assign(pw, base, backend)
+                run_admin_edit(pw, base, backend)
             run_defense(pw, base, defense_base, backends)
 
     total = len(RESULTS)

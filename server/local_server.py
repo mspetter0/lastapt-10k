@@ -170,6 +170,18 @@ def normalize_assignment(payload):
             'min_floor': min_floor, 'max_floor': max_floor}
 
 
+def normalize_resident_edit(payload):
+    """관리자 입주민 정보 수정 입력값 정리·검증 (db.js 의 normalizeResidentEdit 와 같은 규칙)."""
+    rid = str(payload.get('id') or '').strip()
+    if not rid:
+        raise ApiError('NOT_FOUND')
+    role = normalize_role(payload.get('role'))
+    if not (2 <= len(role) <= 60):
+        raise ApiError('INVALID_ROLE')
+    code = str(payload.get('unit_code') or '').strip().upper()
+    return {'id': rid, 'role': role, 'unit_code': code}
+
+
 def require_admin(payload, headers):
     key = headers.get('x-admin-key') or payload.get('key') or payload.get('password') or ''
     if not secrets.compare_digest(str(key), str(load_config().get('adminKey', ''))):
@@ -369,6 +381,40 @@ def handle_action(action, payload, headers, client_ip=''):
             'dong_counts': dong_counts(units),
             'floor_range': [v['min_floor'], v['max_floor']],
         }
+
+    if action == 'admin.update_resident':
+        require_admin(payload, headers)
+        v = normalize_resident_edit(payload)
+        code = v['unit_code']
+        with _lock:
+            db = load_db()
+            units = db['units']
+            target = next((u for u in units if u['id'] == v['id']), None)
+            if not target:
+                raise ApiError('NOT_FOUND')
+            if target.get('status') == 'REVOKED':
+                raise ApiError('NOT_ACTIVE')
+            from_code = target.get('unit_code')
+            moved = False
+            if code and code != from_code:
+                parts = code.split('-')
+                if (len(parts) != 3 or parts[0] not in DONGS
+                        or not parts[1].isdigit() or not parts[2].isdigit()
+                        or not (1 <= int(parts[1]) <= FLOORS)
+                        or not (1 <= int(parts[2]) <= UNITS_PER_FLOOR)):
+                    raise ApiError('INVALID_UNIT')
+                if any(u.get('unit_code') == code and u['id'] != target['id']
+                       and u.get('status') in ('PENDING', 'CONFIRMED') for u in units):
+                    raise ApiError('UNIT_TAKEN')
+                target['unit_code'] = code
+                target['dong'] = parts[0]
+                target['floor'] = int(parts[1])
+                target['unit'] = int(parts[2])
+                target['grade'] = grade_of(target['floor'])
+                moved = True
+            target['role'] = v['role']
+            save_db(db)
+        return {'ok': True, 'unit': dict(target), 'moved': moved, 'from_unit': from_code}
 
     if action == 'admin.revoke':
         require_admin(payload, headers)

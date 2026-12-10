@@ -259,8 +259,10 @@
     actions.className = 'c-actions';
     if (r.status === 'PENDING') {
       actions.appendChild(actionBtn('승인', 'approve', function () { approveRows([r.id]); }));
+      actions.appendChild(actionBtn('수정', '', function () { openEdit(r); }));
       actions.appendChild(actionBtn('회수', 'danger', function () { revokeRows([r.id]); }));
     } else if (r.status === 'CONFIRMED') {
+      actions.appendChild(actionBtn('수정', '', function () { openEdit(r); }));
       actions.appendChild(actionBtn('회수', 'danger', function () { revokeRows([r.id]); }));
     } else {
       actions.appendChild(actionBtn('삭제', 'danger', function () { deleteRows([r.id]); }));
@@ -527,6 +529,134 @@
     }).catch(function (err) { toast(DB.errorMessage(err), true); });
   }
 
+  /* ---------------- 입주민 정보 수정 (역할 · 호실) ---------------- */
+  // 오늘 낮에 정한 '랜덤 배정 후 1회 변경 가능' 운영을 관리자 콘솔에서 바로 처리한다.
+  //  · 역할: CONFIRMED·PENDING 세대의 role 만 바꾼다(입주번호·확정일 유지).
+  //  · 호실: 비어 있는 호실(공실)로만 옮긴다. 옮겨도 입주번호·핸들·확정일은 그대로다.
+  var editing = null;
+
+  function initEditForm() {
+    var dongSel = $('edit-dong');
+    if (!dongSel) return;
+    DONGS_FILL(dongSel);
+    var unitSel = $('edit-unitno');
+    unitSel.innerHTML = '';
+    for (var n = 1; n <= 10; n++) {
+      var o = document.createElement('option');
+      o.value = String(n);
+      o.textContent = n + '호';
+      unitSel.appendChild(o);
+    }
+    $('edit-move').addEventListener('change', function () {
+      $('edit-unit-fields').hidden = !$('edit-move').checked;
+    });
+    $('btn-edit-close').addEventListener('click', closeEdit);
+    $('btn-edit-cancel').addEventListener('click', closeEdit);
+    $('edit-form').addEventListener('submit', submitEdit);
+    $('edit-modal').addEventListener('click', function (e) {
+      if (e.target === $('edit-modal')) closeEdit();
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && !$('edit-modal').hidden) closeEdit();
+    });
+  }
+
+  function DONGS_FILL(sel) {
+    sel.innerHTML = '';
+    DB.DONGS.forEach(function (d) {
+      var o = document.createElement('option');
+      o.value = d;
+      o.textContent = d + '동';
+      sel.appendChild(o);
+    });
+  }
+
+  function openEdit(r) {
+    if (!r) return;
+    editing = r;
+    $('edit-sub').innerHTML = '<b>' + esc(r.handle) + '</b> · ' +
+      (r.resident_no ? esc(r.resident_no) + ' · ' : '') + esc(unitLabel(r));
+    $('edit-role').value = r.role || '';
+    $('edit-move').checked = false;
+    $('edit-unit-fields').hidden = true;
+    $('edit-dong').value = r.dong;
+    $('edit-floor').value = r.floor;
+    $('edit-unitno').value = String(r.unit);
+    var errEl = $('edit-error');
+    errEl.hidden = true;
+    errEl.textContent = '';
+    $('edit-modal').hidden = false;
+    setTimeout(function () { $('edit-role').focus(); }, 30);
+  }
+
+  function closeEdit() {
+    $('edit-modal').hidden = true;
+    editing = null;
+  }
+
+  function editError(msg) {
+    var el = $('edit-error');
+    el.textContent = msg;
+    el.hidden = false;
+  }
+
+  function submitEdit(e) {
+    e.preventDefault();
+    if (!editing) return;
+    var errEl = $('edit-error');
+    errEl.hidden = true;
+
+    var role = DB.normalizeRole($('edit-role').value);
+    if (role.length < 2 || role.length > 60) {
+      editError('직업·도구를 2~60자로 적어 주세요.');
+      return;
+    }
+
+    var unitCode = '';
+    if ($('edit-move').checked) {
+      var dong = $('edit-dong').value;
+      var floor = parseInt($('edit-floor').value, 10);
+      var unitNo = parseInt($('edit-unitno').value, 10);
+      if (!(floor >= 1 && floor <= 100) || !(unitNo >= 1 && unitNo <= 10)) {
+        editError('층은 1~100, 호는 1~10 사이로 골라 주세요.');
+        return;
+      }
+      unitCode = DB.unitCode(dong, floor, unitNo);
+    }
+
+    var bad = forbiddenWords(role);
+    if (bad.length) {
+      var warn = '금칙 표현이 포함된 것 같습니다: "' + bad.join('", "') + '"\n' +
+        '성인·유흥 / 마약 / 자해·폭력 / 혐오·차별 / 불법 홍보 표현은 인스타그램 제재 위험이 있습니다.\n\n그대로 저장할까요?';
+      if (!window.confirm(warn)) return;
+    }
+
+    var moving = !!unitCode && unitCode !== editing.unit_code;
+    if (moving) {
+      var msg = editing.handle + ' 님을 ' + unitLabel(editing) + ' → ' +
+        (unitCode.split('-')[0] + '동 ' + parseInt(unitCode.split('-')[1], 10) + '층 ' +
+         parseInt(unitCode.split('-')[2], 10) + '호') + ' 로 옮길까요?\n' +
+        '목표 호실이 비어 있어야 하며, 입주번호·확정일은 그대로 유지됩니다.';
+      if (!window.confirm(msg)) return;
+    }
+
+    var btn = $('btn-edit-save');
+    btn.disabled = true;
+    btn.textContent = '저장 중…';
+    DB.adminUpdateResident({ id: editing.id, role: role, unitCode: unitCode || null }).then(function (res) {
+      var u = (res && res.unit) || null;
+      closeEdit();
+      toast(u ? ('수정 완료 · ' + unitLabel(u) + ' · ' + u.role) : '수정했습니다.');
+      state.selected.clear();
+      loadAll();
+    }).catch(function (err) {
+      editError(DB.errorMessage(err));
+    }).then(function () {
+      btn.disabled = false;
+      btn.textContent = '저장';
+    });
+  }
+
   /* ---------------- 검색 / 탭 ---------------- */
   Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (b) {
     b.addEventListener('click', function () {
@@ -611,6 +741,7 @@
   function boot() {
     $('backend-label').textContent = DB.backend;
     initQuickAssign();
+    initEditForm();
     var hints = {
       mock: '데모 모드 · 이 브라우저에만 저장',
       local: '로컬 서버(/api)',

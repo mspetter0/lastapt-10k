@@ -143,9 +143,40 @@
     <div class="admin-list" id="admin-list">
       <div class="admin-empty">목록을 불러오는 중…</div>
     </div>
-    <p class="admin-foot">표시 인원 <b id="list-count">0</b> · 승인 시 입주번호가 자동 발급됩니다(10K-0001부터).</p>
+    <p class="admin-foot">표시 인원 <b id="list-count">0</b> · 승인 시 입주번호가 자동 발급됩니다(10K-0001부터). · 행의 <b>수정</b>으로 역할·호실을 바꿀 수 있습니다.</p>
   </section>
 </main>
+
+<!-- 입주민 정보 수정 (역할 · 호실 이동) -->
+<div class="edit-modal" id="edit-modal" hidden>
+  <div class="edit-card" role="dialog" aria-modal="true" aria-labelledby="edit-title">
+    <div class="edit-head">
+      <h2 id="edit-title">입주민 정보 수정</h2>
+      <button class="edit-close" type="button" id="btn-edit-close" aria-label="닫기">✕</button>
+    </div>
+    <p class="edit-sub" id="edit-sub">—</p>
+    <form id="edit-form" novalidate>
+      <div class="field">
+        <label for="edit-role">직업 / 도구</label>
+        <input id="edit-role" type="text" maxlength="60" autocomplete="off" spellcheck="false" placeholder="예: 소방관 / 소화기" />
+      </div>
+      <label class="edit-move-toggle">
+        <input type="checkbox" id="edit-move" />
+        <span>호실 옮기기 <small>(비어 있는 호실만)</small></span>
+      </label>
+      <div class="edit-unit-fields" id="edit-unit-fields" hidden>
+        <div class="field"><label for="edit-dong">동</label><select id="edit-dong"></select></div>
+        <div class="field"><label for="edit-floor">층</label><input id="edit-floor" type="number" min="1" max="100" inputmode="numeric" /></div>
+        <div class="field"><label for="edit-unitno">호</label><select id="edit-unitno"></select></div>
+      </div>
+      <p class="form-error" id="edit-error" role="alert" hidden></p>
+      <div class="edit-actions">
+        <button class="ghost-btn" type="button" id="btn-edit-cancel">취소</button>
+        <button class="btn btn-save" type="submit" id="btn-edit-save">저장</button>
+      </div>
+    </form>
+  </div>
+</div>
 
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
