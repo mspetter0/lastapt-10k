@@ -10197,7 +10197,11 @@
 
   render();
   liveLoad().then(function(){
-    if(S.phase === 'landing') render();
+    if(S.phase === 'landing' || S.phase === 'board'){
+      var y = window.pageYOffset || 0;
+      render();
+      try{ window.scrollTo(0, y); }catch(e){}
+    }
   });
 })();
 
