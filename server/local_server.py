@@ -394,8 +394,9 @@ class Handler(SimpleHTTPRequestHandler):
 
     # 로컬 서버는 공개 배포용이 아닙니다. 정적 파일은 아래 경로만 서빙합니다.
     # (server/config.json 같은 비밀 파일이 그대로 내려가지 않도록)
-    ALLOWED_PREFIXES = ('/assets/',)
-    ALLOWED_FILES = ('/', '/index.html', '/admin.html', '/robots.txt', '/.nojekyll', '/favicon.ico')
+    ALLOWED_PREFIXES = ('/assets/', '/game/characters/')
+    ALLOWED_FILES = ('/', '/index.html', '/admin.html', '/robots.txt', '/.nojekyll', '/favicon.ico',
+                     '/game', '/game/', '/game/index.html')
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=ROOT, **kwargs)

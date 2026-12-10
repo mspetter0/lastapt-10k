@@ -178,8 +178,8 @@ def check_layout(page, selectors, label, expect_side_by_side=None):
     return doc
 
 
-def check_game_button(page, label, slug):
-    """제목 오른쪽 🎮 생존 게임 버튼 — 한 줄 배치 + '오픈 예정' 안내 창."""
+def check_game_button(page, base, backend, label, slug):
+    """제목 오른쪽 🎮 생존 게임 버튼 — 한 줄 배치 + 클릭하면 ./game/ 생존 게임으로 이동."""
     geo = page.evaluate("""() => {
         const h1 = document.querySelector('.hero-title-row h1');
         const btn = document.getElementById('btn-game-soon');
@@ -200,30 +200,95 @@ def check_game_button(page, label, slug):
     check(label + ' · 제목 줄바꿈·잘림 없음', geo['sw'] <= geo['cw'] + 1, (geo['sw'], geo['cw']))
     check(label + ' · 게임 버튼 가로 넘침 없음', geo['docSw'] <= geo['docCw'] + 1, (geo['docSw'], geo['docCw']))
     check(label + ' · 버튼은 제목 오른쪽', geo['b'][0] >= geo['a'][0] + geo['a'][2] - 1, (geo['a'], geo['b']))
+    shot(page, 'game-btn-' + slug)
 
-    # 클릭 → 이동 없이 '오픈 예정' 안내 창
+    # 버튼은 '오픈 예정' 창이 아니라 game/ 화면으로 가는 링크
+    href = page.get_attribute('#btn-game-soon', 'href') or ''
+    check(label + ' · 버튼은 ./game/ 링크', href.rstrip('/').endswith('game'), href)
+    check(label + ' · 오픈 예정 안내 창 없음', page.query_selector('#game-soon-modal') is None)
+
+    # ---- 클릭 → 게임 화면 진입 ----
+    errors = []
+    page.on('console', lambda m: errors.append(m.text) if m.type == 'error' else None)
+    page.on('pageerror', lambda e: errors.append(str(e)))
     page.click('#btn-game-soon')
-    page.wait_for_selector('#game-soon-modal.open', timeout=5000)
-    txt = page.inner_text('#game-soon-modal .alert-modal')
-    check(label + ' · 버튼 → 오픈 예정 안내 창', '오픈 예정' in txt and '입주번호' in txt and 'PIN' in txt,
-          txt.replace('\n', ' ')[:70])
-    dbox = page.evaluate("""() => {
-        const r = document.querySelector('#game-soon-modal .alert-modal').getBoundingClientRect();
-        return {inView: r.top >= -1 && r.left >= -1 && r.bottom <= innerHeight + 1 && r.right <= innerWidth + 1};
+    page.wait_for_url(re.compile(r'/game/(\?|$)'), timeout=15000)
+    game_url = page.url
+    check(label + ' · 버튼 → /game/ 이동', '/game/' in game_url, game_url)
+    page.wait_for_selector('[data-act="start"], [data-act="resume"]', timeout=15000)
+    title = page.inner_text('body')
+    check(label + ' · 게임 첫 화면(입주번호로 시작)', '입주번호' in title and '100층' in title, title.replace('\n', ' ')[:60])
+    shot(page, 'game-landing-' + slug)
+
+    # ---- 10K-0001 / 2582 로그인 → D1 인트로 → 플레이 화면 ----
+    page.click('[data-act="start"], [data-act="resume"]')
+    page.wait_for_selector('#noInput', timeout=10000)
+    page.fill('#noInput', '10K-0001')
+    page.fill('#pinInput', '0000')
+    page.click('[data-act="login"]')
+    page.wait_for_selector('#noInput', timeout=10000)
+    check(label + ' · 틀린 PIN 차단', '맞지 않습니다' in page.inner_text('body'))
+    page.fill('#noInput', '10K-0001')
+    page.fill('#pinInput', '2582')
+    page.click('[data-act="login"]')
+    page.wait_for_selector('.v5s, .ex', timeout=15000)
+    check(label + ' · 10K-0001 로그인 통과', page.evaluate("() => localStorage.getItem('lap2_res')") == '10K-0001',
+          page.evaluate("() => localStorage.getItem('lap2_res')"))
+    hk = page.evaluate("() => localStorage.getItem('lap2_hk')")
+    check(label + ' · 힌트 키 3개 지급', hk == '3', hk)
+
+    # 인트로 1장 넘기면 101층 0호 일러스트(캐릭터 이미지)가 뜬다
+    page.click('[data-act="v5storyNext"]')
+    page.wait_for_selector('.v5s-art', timeout=10000)
+    page.wait_for_function("() => { const i = document.querySelector('.v5s-art'); return !!i && i.complete && i.naturalWidth > 0; }", timeout=10000)
+    art = page.evaluate("""() => {
+        const im = [...document.querySelectorAll('img')].filter(i => (i.getAttribute('src') || '').indexOf('characters/') === 0);
+        return {n: im.length, ok: im.length > 0 && im.every(i => i.complete && i.naturalWidth > 0), src: (im[0] || {}).getAttribute ? im[0].getAttribute('src') : ''};
     }""")
-    check(label + ' · 안내 창이 화면 안에 표시', dbox['inView'], dbox)
-    shot(page, 'game-soon-menu-' + slug)
+    check(label + ' · 캐릭터 이미지 로드', art['ok'], art)
+    shot(page, 'game-story-' + slug)
 
-    page.click('#game-soon-ok')
-    page.wait_for_selector('#game-soon-modal.open', state='hidden', timeout=3000)
-    check(label + ' · 안내 창 확인 버튼으로 닫힘', not page.is_visible('#game-soon-modal .alert-modal'))
-    page.click('#btn-game-soon')
-    page.wait_for_selector('#game-soon-modal.open', timeout=3000)
-    page.keyboard.press('Escape')
-    page.wait_for_selector('#game-soon-modal.open', state='hidden', timeout=3000)
-    check(label + ' · 안내 창 ESC로 닫힘', True)
-    loose = page.evaluate("() => document.body.style.overflow")
-    check(label + ' · 안내 창 닫은 뒤 스크롤 복원', loose == '', loose)
+    # D1 인트로 카드 → (건너뛰기 또는 다음) → 탐색 화면
+    for _ in range(12):
+        if page.query_selector('.ex'):
+            break
+        if page.query_selector('[data-act="v5skip"]'):
+            page.click('[data-act="v5skip"]')
+        elif page.query_selector('[data-act="v5storyNext"]'):
+            page.click('[data-act="v5storyNext"]')
+        else:
+            break
+        page.wait_for_timeout(150)
+    page.wait_for_selector('.ex', timeout=15000)
+    play = page.evaluate("""() => ({
+        canvas: !!document.querySelector('.ex canvas'),
+        hud: ((document.querySelector('.ex-hud') || {}).innerText || '')
+    })""")
+    check(label + ' · 플레이 화면(캔버스·HUD) 진입', play['canvas'] and 'D1' in play['hud'], play)
+    shot(page, 'game-play-' + slug)
+
+    # ---- 10K-0033 / 8051 (31세대 반영) — 새 방문자 컨텍스트에서 입장 ----
+    ctx2 = page.context.browser.new_context(viewport=page.viewport_size or {'width': 390, 'height': 844})
+    try:
+        p2 = ctx2.new_page()
+        p2.on('console', lambda m: errors.append(m.text) if m.type == 'error' else None)
+        p2.on('pageerror', lambda e: errors.append(str(e)))
+        p2.goto(game_url, wait_until='domcontentloaded')
+        p2.wait_for_selector('[data-act="start"], [data-act="resume"]', timeout=15000)
+        p2.click('[data-act="start"], [data-act="resume"]')
+        p2.wait_for_selector('#noInput', timeout=10000)
+        p2.fill('#noInput', '10K-0033')
+        p2.fill('#pinInput', '8051')
+        p2.click('[data-act="login"]')
+        p2.wait_for_selector('.v5s, .ex', timeout=15000)
+        check(label + ' · 10K-0033 로그인 통과', p2.evaluate("() => localStorage.getItem('lap2_res')") == '10K-0033',
+              p2.evaluate("() => localStorage.getItem('lap2_res')"))
+        check(label + ' · 게임 콘솔 에러 0', not errors, errors[:3])
+    finally:
+        ctx2.close()
+
+    # 메인 페이지로 복귀 (다음 검사는 메인 페이지 기준)
+    open_index(page, base, backend)
 
 
 # ------------------------------------------------------------
@@ -241,7 +306,7 @@ def run_flow(pw, base, backend):
     open_index(page, base, backend)
     check('[%s] 총 세대 10,000 표기' % backend, '10,000' in page.inner_text('.stats-top'), page.inner_text('.stats-top').replace('\n', ' '))
     check('[%s] 채널명 표기' % backend, '최후의 아파트 1만' in page.inner_text('.brand'))
-    check_game_button(page, '[%s] 모바일 390' % backend, 'mobile-%s' % backend)
+    check_game_button(page, base, backend, '[%s] 모바일 390' % backend, 'mobile-%s' % backend)
     check('[%s] 초기 정식 0세대' % backend, page.inner_text('#confirmed-count').strip() == '0')
     rows = page.locator('.floor-row').count()
     check('[%s] 로열층 11개 층 렌더' % backend, rows == 11, rows)
@@ -761,7 +826,7 @@ def run_desktop(pw, base, backend):
     }""")
     check('[%s] PC 지도·카드 넘침 없음' % backend, inside)
     shot(page, 'desktop-index-%s' % backend)
-    check_game_button(page, '[%s] PC 1440' % backend, 'desktop-%s' % backend)
+    check_game_button(page, base, backend, '[%s] PC 1440' % backend, 'desktop-%s' % backend)
 
     # 미입력 안내 창도 PC 화면 안에 들어오는지
     cell(page, 5).click()

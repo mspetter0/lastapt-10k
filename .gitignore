@@ -11,3 +11,19 @@ Thumbs.db
 
 # 로컬 관리자 비밀번호 (config.example.json 을 복사해 사용)
 server/config.json
+
+# ------------------------------------------------------------------
+# game/ 공개 배포 제외 — 입주민 개인정보·내부 제작 문서 (절대 커밋 금지)
+# 공개되는 것은 game/index.html 과 game/characters/*.jpg 뿐이다.
+# ------------------------------------------------------------------
+game/resident_codes_*
+game/dm_messages_*
+game/job_stats_*
+game/scripts/
+game/story_guide/
+game/v4_tests/
+game/*.md
+game/characters/*.png
+
+# 운영 보고서·증빙 (DB 원본·핸들 포함)
+reports/
