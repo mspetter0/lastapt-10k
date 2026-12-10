@@ -31,6 +31,7 @@ lastapt-10k/
 │  ├─ local_server.py         # 로컬 테스트 서버 (정적 파일 + /api)
 │  └─ config.example.json     # 복사해서 config.json 으로 (로컬 관리자 비밀번호)
 ├─ supabase/schema.sql        # Supabase 테이블·RLS·RPC 함수 (IP 제한 포함)
+├─ supabase/game_scores.sql   # 생존 게임 실시간 랭킹 테이블·RLS·submit_game_score RPC
 ├─ apps-script/Code.gs        # Google Sheets 백엔드
 └─ tests/e2e.py               # Playwright E2E (mock 198개 · local 200개 체크)
 ```
@@ -77,6 +78,17 @@ window.LASTAPT_CONFIG = {
   }
 };
 ```
+
+### 4-1. 생존 게임 실시간 랭킹 (`supabase/game_scores.sql`)
+
+`/game/` 순위표는 세대별 점수를 서버에서 읽고 씁니다. 위 2번을 마친 뒤 **같은 SQL Editor 에
+`supabase/game_scores.sql` 전체를 한 번 더 실행**하세요.
+
+- `public.game_scores` — `resident_code`(PK) · `day` · `score` · `hp` · `mental` · `res_sum` · `item_value` · `updated_at`
+  (입주민 1명당 1행, 플레이한 세대만 존재 = 나머지는 화면에서 `대기 중`)
+- 읽기: `anon` 키로 `SELECT` 만 허용(RLS 공개 읽기)
+- 쓰기: `rpc submit_game_score` 만 허용. 서버가 입주번호(`units` CONFIRMED)와 값 범위를 검증합니다.
+  `game_scores` 에 대한 직접 `INSERT/UPDATE/DELETE` 권한은 회수되어 있습니다.
 
 5. `admin.html` 에서 2번에서 정한 비밀번호로 로그인
 

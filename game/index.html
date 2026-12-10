@@ -1369,6 +1369,17 @@
     .hk-body{font-size:13px}
   }
 
+  /* ---------- 스크랩 방지: 길게 눌러도 '복사·찾아보기·번역·웹 검색'이 뜨지 않게 ---------- */
+  html,body,*{-webkit-user-select:none;-moz-user-select:none;-ms-user-select:none;user-select:none;-webkit-touch-callout:none}
+  input,textarea,select{-webkit-user-select:text;-moz-user-select:text;-ms-user-select:text;user-select:text;-webkit-touch-callout:default}
+
+  /* ---------- 실시간 랭킹 보드 ---------- */
+  .trow.waiting{opacity:.6}
+  .tscore.wait{font-size:11px;letter-spacing:0;color:var(--faint)}
+  .board-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px}
+  .board-foot .btn{width:auto;min-height:34px;margin:0;padding:8px 13px;border-radius:10px;font-size:12px;flex:none}
+  .board-foot .board-note{margin:0;text-align:right}
+
 </style>
 </head>
 <body>
@@ -1412,6 +1423,118 @@
   var START_TIME = 6*60;      /* 06:00 */
   var NIGHT_AT = 22*60;       /* 22:00 */
   var DAY_TOTAL = 5;
+
+  /* ---------------- 실시간 랭킹 (Supabase public.game_scores) ----------------
+     · 순위: table game_scores 를 anon 키로 SELECT (RLS: 공개 읽기)
+     · 저장: rpc submit_game_score (서버에서 입주번호·범위 검증)
+     · GitHub Pages 는 Supabase REST 를 직접 부르고,
+       미니앱(외부 네트워크 차단)은 같은 일을 하는 페이지 백엔드 api/... 로 넘어간다. */
+  var LIVE = {
+    url: 'https://bdcqbzhqoigeolybwbbe.supabase.co',
+    key: 'sb_publishable_CAyvMVJN0etcCr2m_rZrFg_MIpsELQ3',
+    rows: {},        /* resident_code -> {day, score, hp, mental, res_sum, item_value, at} */
+    ready: false,
+    loading: false,
+    at: 0,
+    mode: '',        /* 'direct' | 'api' */
+    err: '',
+    promise: null
+  };
+  var LIVE_SELECT = 'resident_code,day,score,hp,mental,res_sum,item_value,updated_at';
+  var LIVE_POLL = null, liveLastPush = 0;
+
+  function liveNum(v){ var n = Number(v); return isFinite(n) ? n : 0; }
+  function liveHeaders(){
+    return {'apikey': LIVE.key, 'Authorization': 'Bearer ' + LIVE.key, 'Content-Type': 'application/json'};
+  }
+  function liveJson(url, opt, ms){
+    return new Promise(function(resolve, reject){
+      var done = false;
+      var timer = setTimeout(function(){ if(!done){ done = true; reject(new Error('timeout')); } }, ms || 5000);
+      fetch(url, opt).then(function(r){
+        if(!r.ok) throw new Error('HTTP ' + r.status);
+        return r.json();
+      }).then(function(j){
+        if(done) return; done = true; clearTimeout(timer); resolve(j);
+      }).catch(function(e){
+        if(done) return; done = true; clearTimeout(timer); reject(e);
+      });
+    });
+  }
+  function liveDirectGet(){
+    return liveJson(LIVE.url + '/rest/v1/game_scores?select=' + LIVE_SELECT + '&order=score.desc',
+      {headers: liveHeaders(), cache: 'no-store'}, 4500)
+      .then(function(rows){ return {mode: 'direct', rows: rows}; });
+  }
+  function liveApiGet(){
+    return liveJson('api/scores', {cache: 'no-store'}, 7000)
+      .then(function(j){ return {mode: 'api', rows: (j && j.rows) || (Object.prototype.toString.call(j) === '[object Array]' ? j : [])}; });
+  }
+  function liveLoad(){
+    if(LIVE.loading && LIVE.promise) return LIVE.promise;
+    LIVE.loading = true;
+    var order = LIVE.mode === 'api' ? [liveApiGet, liveDirectGet] : [liveDirectGet, liveApiGet];
+    LIVE.promise = order[0]().catch(function(){ return order[1](); }).then(function(r){
+      var map = {}, i, x;
+      for(i=0;i<(r.rows||[]).length;i++){
+        x = r.rows[i];
+        if(!x || !x.resident_code) continue;
+        map[x.resident_code] = {
+          day: liveNum(x.day), score: liveNum(x.score), hp: liveNum(x.hp), mental: liveNum(x.mental),
+          res_sum: liveNum(x.res_sum), item_value: liveNum(x.item_value), at: x.updated_at || ''
+        };
+      }
+      LIVE.rows = map; LIVE.mode = r.mode; LIVE.ready = true; LIVE.at = Date.now(); LIVE.err = '';
+      LIVE.loading = false;
+      return LIVE;
+    }).catch(function(e){
+      LIVE.loading = false; LIVE.ready = true;
+      LIVE.err = String((e && e.message) || e || 'error');
+      return LIVE;
+    });
+    return LIVE.promise;
+  }
+  function liveSaveLocal(row){
+    LIVE.rows[row.resident_code] = {
+      day: liveNum(row.day), score: liveNum(row.score), hp: liveNum(row.hp), mental: liveNum(row.mental),
+      res_sum: liveNum(row.res_sum), item_value: liveNum(row.item_value), at: row.updated_at || ''
+    };
+    LIVE.ready = true; LIVE.at = Date.now(); LIVE.err = '';
+  }
+  /* 내 세대의 지금 상태를 서버에 올린다(같은 세대는 한 행만 유지). */
+  function livePush(force){
+    if(!S.auth || !S.res) return Promise.resolve(false);
+    var now = Date.now();
+    if(!force && now - liveLastPush < 6000) return Promise.resolve(false);
+    liveLastPush = now;
+    var body = {
+      p_code: S.res, p_day: S.day, p_score: myScore(), p_hp: Math.round(S.hp),
+      p_mental: Math.round(S.sanity), p_res_sum: Math.round(S.power + S.food + S.med + S.order),
+      p_item_value: itemValue()
+    };
+    var direct = function(){
+      return liveJson(LIVE.url + '/rest/v1/rpc/submit_game_score',
+        {method: 'POST', headers: liveHeaders(), body: JSON.stringify(body)}, 5000)
+        .then(function(row){ if(!row || !row.resident_code) throw new Error('no row'); return {mode: 'direct', row: row}; });
+    };
+    var api = function(){
+      return liveJson('api/score', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)}, 7000)
+        .then(function(j){ var row = (j && j.row) || j; if(!row || !row.resident_code) throw new Error('no row'); return {mode: 'api', row: row}; });
+    };
+    var order = LIVE.mode === 'api' ? [api, direct] : [direct, api];
+    var p = order[0]().catch(function(){ return order[1](); }).then(function(r){
+      LIVE.mode = r.mode; liveSaveLocal(r.row); return true;
+    }).catch(function(e){
+      LIVE.err = String((e && e.message) || e || 'error'); return false;
+    });
+    return p;
+  }
+  function liveStamp(){
+    if(!LIVE.at) return '';
+    var d = new Date(LIVE.at);
+    function two(v){ return (v<10?'0':'')+v; }
+    return two(d.getHours()) + ':' + two(d.getMinutes()) + ':' + two(d.getSeconds());
+  }
 
   /* ---------------- item catalog ---------------- */
   var ITEMS = {
@@ -1870,7 +1993,7 @@
     return RESIDENTS[0];
   }
   /* ---------------- 내 세대(4호) 표기 ----------------
-     무대는 100층이고, 이 데모에서 플레이어의 집은 4호다.
+     무대는 100층이고, 플레이어의 집은 4호다.
      10K-0001(빈츠 초코 도둑)만 '빈츠 도둑'으로 고정하고,
      다른 입주민은 로그인한 입주민의 역할·호수가 문패에 그대로 뜬다. */
   function meResident(){ return residentOf(S.res || '10K-0001'); }
@@ -2068,21 +2191,43 @@
   function myScore(){
     return Math.round(S.day*100 + S.hp + S.sanity + (S.power+S.food+S.med+S.order)/2 + itemValue());
   }
-  function demoScore(r){
-    return Math.round(S.day*100 + totalStat(r)*14 + (hashNo(r.no) % 40));
+  /* 순위표 행: 실제로 서버에 기록된 점수만 담는다(내 세대는 지금 상태를 바로 반영). */
+  function scoreRows(){
+    var list = [], seen = {}, i, r, db, code;
+    for(i=0;i<RESIDENTS.length;i++){
+      r = RESIDENTS[i]; seen[r.no] = true;
+      if(S.auth && r.no === S.res){
+        list.push({r:r, me:true, played:true, score:myScore(), day:S.day});
+      } else {
+        db = LIVE.rows[r.no];
+        if(db) list.push({r:r, me:false, played:true, score:db.score, day:db.day});
+      }
+    }
+    for(code in LIVE.rows){
+      if(seen[code]) continue;
+      list.push({r:{no:code, unit:'명단 외 세대', role:''}, me:false, played:true, extra:true, score:LIVE.rows[code].score, day:LIVE.rows[code].day});
+    }
+    return list;
+  }
+  function waitingRows(){
+    var out = [], i, r;
+    for(i=0;i<RESIDENTS.length;i++){
+      r = RESIDENTS[i];
+      if(S.auth && r.no === S.res) continue;
+      if(LIVE.rows[r.no]) continue;
+      out.push(r);
+    }
+    return out;
   }
   function ranking(){
-    var rows = RESIDENTS.map(function(r){
-      var me = r.no === (S.res || '10K-0001');
-      return {r:r, score: me ? myScore() : demoScore(r), demo: !me, me: me};
-    });
-    rows.sort(function(a,b){ return b.score - a.score || (a.r.no < b.r.no ? -1 : 1); });
+    var rows = scoreRows();
+    rows.sort(function(a,b){ return (b.score - a.score) || (a.r.no < b.r.no ? -1 : 1); });
     return rows;
   }
   function myRank(){
     var rows = ranking(), i;
     for(i=0;i<rows.length;i++){ if(rows[i].me) return {rank:i+1, score:rows[i].score, rows:rows}; }
-    return {rank:rows.length, score:0, rows:rows};
+    return {rank:0, score:S.auth ? myScore() : 0, rows:rows};
   }
   function dongOf(unit){ return unit.charAt(0); }
   function dongSummary(rows){
@@ -2114,6 +2259,7 @@
     S.phase = 'fail';
     S.ov = null;
     save();
+    livePush(true);
   }
   function checkFail(){
     if(S.hp <= 0){ fail('체력이 0이 되었다'); return true; }
@@ -2148,6 +2294,8 @@
     S.phase = 'v5intro';
     logAdd('입주', no + ' · ' + residentOf(no).unit + ' 입주 확인');
     save();
+    livePush(true);        /* 입주 즉시 내 세대 점수를 서버에 올린다 */
+    liveLoad();            /* 다른 세대의 최신 순위도 받아 둔다 */
     return true;
   }
   function resetWorld(){
@@ -2173,6 +2321,26 @@
     if(S.phase === 'board') return;
     S.ret = S.phase;
     phaseTo('board');
+    livePush(true);
+    liveLoad().then(function(){
+      if(S.phase !== 'board') return;
+      var y = window.pageYOffset || 0;
+      render();
+      try{ window.scrollTo(0, y); }catch(e){}
+    });
+  }
+  function boardRefresh(){
+    LIVE.err = '';
+    render();
+    livePush(true).then(function(){
+      return liveLoad();
+    }).then(function(){
+      if(S.phase !== 'board') return;
+      var y = window.pageYOffset || 0;
+      render();
+      try{ window.scrollTo(0, y); }catch(e){}
+      toast('순위를 새로 불러왔습니다');
+    });
   }
   function closeBoard(){
     var p = S.ret || 'explore';
@@ -3551,8 +3719,9 @@
       text: txt, deltas: deltas
     };
     logAdd('밤', ev.tag + ' · ' + c.label + ' → ' + r.label);
-    if(checkFail()){ render(); try{window.scrollTo(0,0);}catch(e){} return; }
+    if(checkFail()){ render(); try{window.scrollTo(0,0);}catch(e){} livePush(true); return; }
     phaseTo('nightResult');
+    livePush(true);
   }
   function nextDay(){
     var endedDay = S.day;
@@ -3562,6 +3731,7 @@
       S.phase = 'end';
       logAdd('결산', 'D'+endedDay+' 밤을 넘겼다');
       save(); render(); try{window.scrollTo(0,0);}catch(e){}
+      livePush(true);
       return;
     }
     S.day = endedDay + 1;
@@ -3579,8 +3749,9 @@
     S.food = clamp(S.food - 6, 0, 100);
     S.sanity = clamp(S.sanity - 3, 0, 100);
     logAdd('아침', 'D'+S.day+' · 버틴 밤 ' + endedDay + '회');
-    if(checkFail()){ save(); render(); try{window.scrollTo(0,0);}catch(e){} return; }
+    if(checkFail()){ save(); render(); try{window.scrollTo(0,0);}catch(e){} livePush(true); return; }
     phaseTo('explore');
+    livePush(true);
   }
 
   /* ============================================================
@@ -3766,7 +3937,7 @@
     return '<div class="sh-head"><span class="kicker">게임 안내</span>' +
       '<h2 class="sh-title">100층에서 5일을 버틴다</h2>' +
       '<p class="sh-text">당신은 '+esc(residentOf(S.res).unit)+' 주민입니다. 영상 속 사건이 일어나는 5일을 버티는 생존 게임이에요. 낮에는 100층을 걸어 다니며 물자를 모으고, 22:00까지 내 세대로 돌아와 밤을 넘기세요.</p>' +
-      (residentOf(S.res).unit.indexOf('100층 4호') < 0 ? '<p class="fine">이 데모의 무대는 100층입니다. 이번 판은 100층 4호를 내 세대 자리로 씁니다.</p>' : '') +
+      (residentOf(S.res).unit.indexOf('100층 4호') < 0 ? '<p class="fine">이번 판의 무대는 100층입니다. 이번 판은 100층 4호를 내 세대 자리로 씁니다.</p>' : '') +
       '</div>' +
       '<div class="goal-list">' +
       '<div class="goal"><b>🎯 목표</b><span>체력·정신·건물 자원(전력·식량·의약·질서) 중 하나라도 0이면 실패. 5일을 버티면 결산과 점수가 나옵니다.</span></div>' +
@@ -3794,9 +3965,7 @@
         var v = statVal(s);
         return '<div class="s-chip'+(v>=4?' hi':(v<=1?' lo':''))+'"><span>'+s+'</span><b>'+v+'</b></div>';
       }).join('') + '</div>' +
-      '<div class="role-row"><label for="jobSel">직업</label><select id="jobSel" aria-label="직업 바꾸기">' +
-      RESIDENTS.map(function(r){ return '<option value="'+r.no+'"'+(r.no===S.res?' selected':'')+'>'+esc(r.no)+' · '+esc(r.role)+'</option>'; }).join('') +
-      '</select></div>' +
+      '<div class="role-row"><span style="font-size:11.5px;color:var(--faint);flex:none">내 세대</span><b style="font-size:12px">'+esc(S.res)+' · '+esc(residentOf(S.res).role)+'</b></div>' +
       '<div class="items-head"><span>소지품</span><b>'+itemValue()+'</b></div>' +
       '<div class="items">' + itemsHtml() + '</div>' +
       '<div class="sh-actions"><button class="btn primary" data-act="ovClose">계속 걷기</button>' +
@@ -3827,7 +3996,7 @@
       '<div class="goal"><b>1. 목표</b><span>체력·정신·건물 자원(전력·식량·의약·질서) 중 하나라도 0이면 실패. 5일을 버티면 결산.</span></div>' +
       '<div class="goal"><b>2. 낮</b><span>걸어 다니며 문·소화기·자판기·창고를 조사해 물·식량·구급키트·배터리를 획득. 조사는 시간·체력·정신을 씁니다.</span></div>' +
       '<div class="goal"><b>3. 밤</b><span>22:00까지 '+esc(homeSpotName())+'로. 밖이면 문이 잠겨 페널티. 밤 선택은 직업 스탯으로 판정합니다.</span></div>' +
-      '<div class="goal"><b>4. 점수</b><span>생존일·체력·정신·건물 자원·소지품으로 점수. 현황판에서 '+RESIDENTS.length+'명과 비교합니다(데모).</span></div>' +
+      '<div class="goal"><b>4. 점수</b><span>생존일·체력·정신·건물 자원·소지품으로 점수. 현황판에서 정식 입주 '+RESIDENTS.length+'세대와 실시간으로 비교합니다.</span></div>' +
       '<div class="goal"><b>5. 대화</b><span>문 앞 주민과는 하루 한 번, 대화에 10분. 친밀도 3과 5에서 아이템·단서·보정이 열립니다.</span></div>' +
       '</div>' +
       '<div class="tut-grid">' +
@@ -8797,6 +8966,7 @@
     logAdd('결산','D5 · 엔딩 ' + V9END[D5.ending].tag + ' · ' + V9END[D5.ending].name);
     d5Save(); save();
     phaseTo('v9end');
+    livePush(true);
   }
 
   d5Load();
@@ -8912,19 +9082,22 @@
       '<p>100층 평면도는 직접 그렸습니다. 설치도, 가입도, 결제도 없습니다. 정식 입주번호와 PIN만 있으면 바로 들어갈 수 있습니다.</p></section>';
 
     h += '<div class="foot">최후의 아파트: 100층의 겨울 · 생존 게임 v5 · D1~D5<br>' +
-      '<a href="https://instagram.com/lastapt_10k" target="_blank" rel="noopener">@lastapt_10k</a> · 저장값은 이 기기에만 남습니다.</div>';
+      '<a href="https://instagram.com/lastapt_10k" target="_blank" rel="noopener">@lastapt_10k</a> · 생존 점수는 서버에 저장되어 전체 세대와 함께 순위로 매겨집니다.</div>';
     h += '</div>';
     return h;
   }
 
   function boardTeaser(){
     var rows = ranking().slice(0,3), i, h = '';
-    h += '<section class="board-teaser"><div class="bt-head"><b>'+RESIDENTS.length+'세대 생존 점수</b><span>D'+S.day+' 기준 · 데모</span></div>';
+    h += '<section class="board-teaser"><div class="bt-head"><b>'+RESIDENTS.length+'세대 생존 점수</b><span>실시간 순위</span></div>';
+    if(!rows.length){
+      h += '<p class="board-note" style="margin:8px 0 0">아직 기록을 올린 세대가 없습니다. 첫 밤을 넘긴 세대부터 순위가 열립니다.</p>';
+    }
     for(i=0;i<rows.length;i++){
       h += '<div class="bt-row"><span>'+(i+1)+'. '+esc(HANDLES[rows[i].r.no]||rows[i].r.no)+'</span><b>'+rows[i].score+'</b></div>';
     }
     h += '<button class="bt-cta" data-act="teaserBoard">내 순위 보기 →</button>';
-    h += '<p class="board-note" style="margin-top:9px">순위표는 입주번호로 시작하면 내 세대 점수와 함께 전체 '+RESIDENTS.length+'세대로 열립니다. 나머지 점수는 데모 값입니다.</p></section>';
+    h += '<p class="board-note" style="margin-top:9px">순위표는 서버에 저장된 실제 플레이 점수로 열립니다. 입주번호로 시작하면 내 세대 기록이 올라가고, 아직 플레이하지 않은 세대는 <b>대기 중</b>으로 표시됩니다.</p></section>';
     return h;
   }
 
@@ -9064,13 +9237,18 @@
 
   /* ---------------- 현황판 ---------------- */
   function viewBoard(){
-    var rank = myRank(), rows = rank.rows;
+    var rank = myRank(), rows = rank.rows, waited = waitingRows();
+    var total = rows.length, n = RESIDENTS.length;
     var dongs = dongSummary(rows);
     var maxAvg = 1, i;
     for(i=0;i<dongs.length;i++){ maxAvg = Math.max(maxAvg, dongs[i].sum/dongs[i].n); }
 
     var msg, gap = 0;
-    if(rank.rank === 1){
+    if(!total){
+      msg = '아직 기록이 없다. 첫 밤을 넘기면 내 순위가 이 표에 올라간다.';
+    } else if(!rank.rank){
+      msg = '내 세대 기록을 서버에 올리는 중이다. 잠시 뒤 새로고침하면 순위가 보인다.';
+    } else if(rank.rank === 1){
       msg = '<b>지금 1위다.</b> 오늘 밤을 넘기면 이 자리는 그대로다.';
     } else {
       gap = rows[rank.rank-2].score - rank.score;
@@ -9078,7 +9256,7 @@
       else msg = '<b>다음 날 뒤집을 수 있다.</b> 바로 위 세대까지 '+(gap+1)+'점. 체력·정신·소지품이 점수다.';
     }
     var diffTxt = '';
-    if(S.prevRank){
+    if(S.prevRank && rank.rank){
       var dd = S.prevRank - rank.rank;
       if(dd > 0) diffTxt = '<span class="delta up">▲'+dd+'</span>';
       else if(dd < 0) diffTxt = '<span class="delta down">▼'+(-dd)+'</span>';
@@ -9087,9 +9265,9 @@
 
     var h = '<div class="wrap game">' + gbar();
     h += '<section class="section"><article class="card score-hero">' +
-      '<div class="sh-top"><span class="kicker">생존 점수 · D'+S.day+' 기준</span><span class="sh-live">내 세대</span></div>' +
+      '<div class="sh-top"><span class="kicker">생존 점수 · D'+S.day+' 기준</span><span class="sh-live">실시간 랭킹</span></div>' +
       '<div class="sh-main">' +
-      '<div class="sh-side"><small>순위</small><div class="sh-rank"><b>'+rank.rank+'</b><span>/ '+RESIDENTS.length+'</span></div></div>' +
+      '<div class="sh-side"><small>순위</small><div class="sh-rank"><b>'+(rank.rank || '—')+'</b><span>/ '+n+'</span></div></div>' +
       '<div class="sh-score"><small>생존 점수</small><b>'+rank.score+'</b>'+diffTxt+'</div>' +
       '</div>' +
       '<p class="sh-who">'+esc(HANDLES[S.res]||S.res)+' · <b>'+esc(residentOf(S.res).unit)+'</b> · '+esc(residentOf(S.res).role)+'</p>' +
@@ -9104,35 +9282,62 @@
       '<p class="sh-msg">'+msg+'</p>' +
       '</article></section>';
 
-    h += '<section class="section"><div class="sec-head"><span class="kicker">'+RESIDENTS.length+'세대 순위</span><span class="mini">D'+S.day+' · 위에서부터 1위</span></div>';
-    h += '<div class="table"><div class="thead"><span>순위</span><span>입주민</span><span>일수</span><span>점수</span></div>';
-    for(i=0;i<rows.length;i++){
-      var row = rows[i], rr = row.r;
-      h += '<div class="trow'+(row.me?' me':'')+'">' +
-        '<span class="trank">'+(i+1)+'</span>' +
-        '<span class="twho"><b>'+esc(HANDLES[rr.no]||rr.no)+'</b><span>'+esc(rr.no)+' · '+esc(rr.role)+'</span></span>' +
-        '<span class="tday">D'+S.day+'</span>' +
-        '<span class="tscore">'+row.score+'<i>'+(row.demo?'데모':'내 세대')+'</i></span>' +
-        '</div>';
+    h += '<section class="section"><div class="sec-head"><span class="kicker">실시간 순위</span><span class="mini">참여 '+total+'세대 · 대기 '+waited.length+'세대</span></div>';
+    if(total){
+      h += '<div class="table"><div class="thead"><span>순위</span><span>입주민</span><span>일수</span><span>점수</span></div>';
+      for(i=0;i<rows.length;i++){
+        var row = rows[i], rr = row.r;
+        h += '<div class="trow'+(row.me?' me':'')+'">' +
+          '<span class="trank">'+(i+1)+'</span>' +
+          '<span class="twho"><b>'+esc(HANDLES[rr.no]||rr.no)+'</b><span>'+esc(rr.no)+(rr.role?' · '+esc(rr.role):'')+'</span></span>' +
+          '<span class="tday">D'+(row.day||1)+'</span>' +
+          '<span class="tscore">'+row.score+'<i>'+(row.me?'내 세대':'기록')+'</i></span>' +
+          '</div>';
+      }
+      h += '</div>';
+    } else {
+      h += '<div class="card"><p class="board-note" style="margin:0">아직 점수를 올린 세대가 없습니다. 입주번호로 들어와 첫 밤을 넘기면 이 표의 1위가 됩니다.</p></div>';
     }
-    h += '</div>';
-    h += '<p class="board-note">내 세대('+esc(S.res)+')만 실제 플레이 상태로 계산합니다. 나머지 '+(RESIDENTS.length-1)+'세대의 <b>데모</b> 점수는 직업 스탯 합과 날짜로 정해지는 재현 가능한 값(생존일×100 + 스탯합×14 + 해시%40)입니다.</p>';
+    h += '<div class="board-foot"><button class="btn ghost small" data-act="boardRefresh">순위 새로고침</button>' +
+      '<span class="board-note" style="margin:0">'+(LIVE.at ? '서버에서 받은 시각 '+liveStamp() : (LIVE.loading ? '서버에서 불러오는 중…' : '서버 연결 대기 중'))+'</span></div>';
     h += '</section>';
 
-    h += '<section class="section"><div class="sec-head"><span class="kicker">동별 요약</span><span class="mini">평균 점수</span></div><div class="card">';
-    for(i=0;i<dongs.length;i++){
-      var d2 = dongs[i], avg = Math.round(d2.sum/d2.n);
-      h += '<div class="dongrow'+(d2.mine?' mine':'')+'">' +
-        '<span class="dname">'+d2.dong+'동</span>' +
-        '<span class="dbar"><i style="width:'+Math.max(4, Math.round(avg/maxAvg*100))+'%"></i></span>' +
-        '<span class="dval">'+avg+'</span>' +
-        '<span class="dcount">'+d2.n+'세대</span>' +
-        '</div>';
+    if(waited.length){
+      h += '<section class="section"><div class="sec-head"><span class="kicker">미참여 세대</span><span class="mini">대기 중 '+waited.length+'세대</span></div>';
+      h += '<div class="table"><div class="thead"><span>순위</span><span>입주민</span><span>일수</span><span>점수</span></div>';
+      for(i=0;i<waited.length;i++){
+        var wr = waited[i];
+        h += '<div class="trow waiting">' +
+          '<span class="trank">–</span>' +
+          '<span class="twho"><b>'+esc(HANDLES[wr.no]||wr.no)+'</b><span>'+esc(wr.no)+' · '+esc(wr.role)+'</span></span>' +
+          '<span class="tday">–</span>' +
+          '<span class="tscore wait">대기 중</span>' +
+          '</div>';
+      }
+      h += '</div>';
+      h += '<p class="board-note">아직 플레이 기록이 없는 세대입니다. 게임을 시작해 첫 밤을 넘기면 점수가 서버에 올라가 순위에 들어갑니다.</p>';
+      h += '</section>';
     }
-    h += '<p class="board-note" style="margin-top:8px">막대는 동별 평균 생존 점수, 오른쪽 숫자는 그 동의 생존 세대 수입니다.</p>';
+
+    h += '<section class="section"><div class="sec-head"><span class="kicker">동별 요약</span><span class="mini">평균 점수</span></div><div class="card">';
+    if(dongs.length){
+      for(i=0;i<dongs.length;i++){
+        var d2 = dongs[i], avg = Math.round(d2.sum/d2.n);
+        h += '<div class="dongrow'+(d2.mine?' mine':'')+'">' +
+          '<span class="dname">'+d2.dong+'동</span>' +
+          '<span class="dbar"><i style="width:'+Math.max(4, Math.round(avg/maxAvg*100))+'%"></i></span>' +
+          '<span class="dval">'+avg+'</span>' +
+          '<span class="dcount">'+d2.n+'세대</span>' +
+          '</div>';
+      }
+      h += '<p class="board-note" style="margin-top:8px">막대는 기록이 있는 세대의 동별 평균 생존 점수, 오른쪽 숫자는 그 동의 참여 세대 수입니다.</p>';
+    } else {
+      h += '<p class="board-note" style="margin:0">기록이 쌓이면 동별 평균이 표시됩니다.</p>';
+    }
     h += '</div></section>';
 
-    h += '<p class="board-note" style="text-align:center;margin-top:16px">모든 점수는 이 기기의 로컬 저장값과 데모 계산으로 만들어집니다. 서버 순위가 아니며, 다른 사람과 공유되지 않습니다.</p>';
+    h += '<p class="board-note" style="text-align:center;margin-top:16px">순위는 입주민이 실제로 플레이해 서버에 저장된 점수만 집계합니다. 아직 플레이하지 않은 세대는 <b>대기 중</b>으로 표시됩니다.</p>';
+    if(LIVE.err) h += '<p class="board-note" style="text-align:center;color:var(--red)">서버 연결이 지연되고 있습니다. 잠시 후 [순위 새로고침]을 눌러 주세요.</p>';
     h += '</div>';
     return h;
   }
@@ -9522,6 +9727,21 @@
       refreshHud();
       paintOverlay();
     }
+    /* 실시간 랭킹: 점수가 바뀌는 시점마다 내 세대 기록을 서버에 올리고,
+       순위 탭에 머무는 동안에는 20초마다 다시 받아 온다. */
+    if(S.auth) livePush(false);
+    if(LIVE_POLL){ clearInterval(LIVE_POLL); LIVE_POLL = null; }
+    if(S.phase === 'board'){
+      LIVE_POLL = setInterval(function(){
+        if(S.phase !== 'board'){ clearInterval(LIVE_POLL); LIVE_POLL = null; return; }
+        liveLoad().then(function(){
+          if(S.phase !== 'board') return;
+          var y = window.pageYOffset || 0;
+          render();
+          try{ window.scrollTo(0, y); }catch(e){}
+        });
+      }, 20000);
+    }
   }
 
   function toast(msg){
@@ -9747,6 +9967,7 @@
       else { openBoard(); }
     }
     else if(act === 'tabBoard'){ openBoard(); }
+    else if(act === 'boardRefresh'){ boardRefresh(); }
     else if(act === 'tabPlay'){
       if(S.phase === 'board') closeBoard();
       else if(S.phase === 'end' || S.phase === 'fail'){ S.phase = 'landing'; save(); render(); }
@@ -9877,7 +10098,7 @@
       var now = Date.now();
       if(armed && now - armed < 4000){
         armed = 0; if(armTimer) clearTimeout(armTimer);
-        resetAll(); toast('데모를 처음 상태로 되돌렸습니다');
+        resetAll(); toast('처음 상태로 되돌렸습니다');
       } else {
         armed = now;
         render();
@@ -9924,7 +10145,29 @@
     if(t){ e.preventDefault(); beginInspect(); }
   }, {passive:false});
 
+  /* 스크립 방지: 입력창(input·textarea) 밖에서는 길게 누르기 메뉴(복사·찾아보기·번역·웹 검색)를 열지 않는다. */
+  function isTypeTarget(node){
+    while(node && node.nodeName){
+      if(node.nodeName === 'INPUT' || node.nodeName === 'TEXTAREA') return true;
+      if(node.nodeName === 'SELECT') return true;
+      if(node.getAttribute && node.getAttribute('contenteditable') === 'true') return true;
+      node = node.parentNode;
+    }
+    return false;
+  }
+  document.addEventListener('contextmenu', function(e){
+    if(isTypeTarget(e.target)) return;
+    e.preventDefault();
+  });
+  document.addEventListener('selectstart', function(e){
+    if(isTypeTarget(e.target)) return;
+    if(e.preventDefault) e.preventDefault();
+  });
+
   render();
+  liveLoad().then(function(){
+    if(S.phase === 'landing') render();
+  });
 })();
 
 </script>
