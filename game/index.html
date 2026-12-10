@@ -355,6 +355,9 @@
   .sh-score .delta{margin-top:6px;display:inline-block;font-size:10.5px;padding:2px 7px}
   .sh-who{font-size:11.5px;color:var(--dim);margin-top:9px;line-height:1.5}
   .sh-who b{color:var(--ink);font-weight:600}
+  .sh-me{display:flex;align-items:center;gap:10px;margin-top:10px}
+  .sh-me .face{width:44px;height:54px;flex:none;border-radius:8px;object-fit:cover;object-position:50% 14%;border:1px solid rgba(255,255,255,.16);background:var(--panel2);display:flex;align-items:center;justify-content:center;font-family:'JetBrains Mono',monospace;font-size:13px;color:var(--faint)}
+  .sh-me .sh-who{margin-top:0}
   .sh-formula{font-family:'Pretendard',sans-serif;font-size:12px;line-height:1.65;color:var(--dim);margin-top:13px;padding-top:11px;border-top:1px dashed var(--line)}
   .sh-formula b{font-family:'JetBrains Mono',monospace;font-weight:500;color:var(--ink);font-size:11.5px}
   .sh-break{display:flex;flex-wrap:wrap;gap:5px;margin-top:9px}
@@ -374,9 +377,12 @@
   .trow.me{background:var(--goldsoft);box-shadow:inset 3px 0 0 var(--gold)}
   .trank{font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--dim);text-align:center}
   .trow.me .trank{color:var(--gold);font-weight:600}
-  .twho{min-width:0}
-  .twho b{display:block;font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .twho span{display:block;font-size:10.5px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+  .twho{min-width:0;display:flex;align-items:center;gap:8px}
+  .twho .tw{min-width:0;flex:1}
+  .twho .tw b{display:block;font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .twho .tw span{display:block;font-size:10.5px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+  .tav{width:28px;height:34px;flex:none;border-radius:5px;object-fit:cover;object-position:50% 16%;border:1px solid rgba(255,255,255,.14);background:var(--panel2);display:block}
+  .tav.ph{display:flex;align-items:center;justify-content:center;font-family:'JetBrains Mono',monospace;font-size:10.5px;color:var(--faint);border-color:rgba(255,255,255,.08)}
   .tday{font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--dim);text-align:right}
   .tscore{text-align:right;font-family:'JetBrains Mono',monospace;font-size:13px;letter-spacing:-.3px}
   .tscore i{display:block;font-style:normal;font-size:9.5px;color:var(--faint);letter-spacing:.4px;margin-top:1px}
@@ -1622,6 +1628,50 @@
     {no:'10K-0034', unit:'E동 72층 3호', role:'소방관 / 소화기', type:'균형형', s:{'체력':2,'기술':2,'의료':2,'사회':2,'자원':3}, start:{water:1,can:1,battery:1}},
     {no:'10K-0035', unit:'D동 37층 1호', role:'입주민 (미정)', type:'균형형', s:{'체력':2,'기술':2,'의료':2,'사회':2,'자원':3}, start:{water:1,can:1,battery:1}}
   ];
+
+  /* ---------------- 캐릭터 초상 29종 (기존 12 + 신규 17) ----------------
+     characters/ 폴더의 같은 규격 JPG(600×1066, JPEG q82). 입주민 번호 → 이미지 파일.
+     아직 그림이 없는 세대(여러벌의옷·미정 2세대)는 빈 값으로 두고 글자 배지로 대체한다. */
+  var CHAR_ART = {
+    /* ── 기존 12종 ── */
+    '10K-0001':'char_빈츠초코도둑.jpg',
+    '10K-0002':'char_포차마차.jpg',
+    '10K-0004':'char_판사.jpg',
+    '10K-0010':'char_술집사장.jpg',
+    '10K-0014':'char_외과의사.jpg',
+    '10K-0025':'char_동대표.jpg',
+    '10K-0026':'char_심리분석.jpg',
+    '10K-0027':'char_애청자.jpg',
+    '10K-0028':'char_군인.jpg',
+    '10K-0030':'char_전기기술자.jpg',
+    '10K-0031':'char_기장.jpg',
+    '10K-0032':'char_요리사.jpg',
+    /* ── 신규 17종 ── */
+    '10K-0006':'char_자산운용총괄.jpg',
+    '10K-0007':'char_존재감없는입주민1.jpg',
+    '10K-0008':'char_미용사.jpg',
+    '10K-0009':'char_길냥이납치범.jpg',
+    '10K-0011':'char_삼다수대표.jpg',
+    '10K-0012':'char_고물상사장.jpg',
+    '10K-0013':'char_유치원원장.jpg',
+    '10K-0015':'char_운동트레이너.jpg',
+    '10K-0016':'char_경찰.jpg',
+    '10K-0018':'char_한량.jpg',
+    '10K-0019':'char_야구선수.jpg',
+    '10K-0021':'char_노래방사장.jpg',
+    '10K-0022':'char_가수.jpg',
+    '10K-0023':'char_대법관판사.jpg',
+    '10K-0024':'char_농부.jpg',
+    '10K-0034':'char_소방관.jpg'
+  };
+  for(var _ci=0;_ci<RESIDENTS.length;_ci++){
+    RESIDENTS[_ci].art = CHAR_ART[RESIDENTS[_ci].no] || '';
+  }
+  function resFace(r, label){
+    if(r && r.art) return '<img class="tav" src="characters/'+esc(r.art)+'" alt="" loading="lazy" decoding="async">';
+    var t = String(label || (r && r.no) || '?').replace('@','');
+    return '<span class="tav ph">'+esc(t.charAt(0) || '?')+'</span>';
+  }
   var HANDLES = {
     '10K-0001':'@l_oo2oo_l','10K-0002':'@llll0529','10K-0004':'@chi__gi','10K-0005':'@lsw__com',
     '10K-0006':'@sangkyoung1','10K-0007':'@papa_nyo','10K-0008':'@ye_damnn','10K-0009':'@l__jjano',
@@ -5119,7 +5169,7 @@
   function v5Waivers(){ return (v5DeduceSolved() ? 1 : 0) + (v5MissionOk('assist') ? 1 : 0); }
   function v5Person(ch){
     var no = (ch === 'me') ? (S.res || V5UNIT[ch]) : (V5UNIT[ch] || S.res || '10K-0001'), r = residentOf(no);
-    if(ch === 'me') return {ch:'me', no:no, name:'나', role: roleHead(r.role) + ' · 내 세대', art:'', s:r.s, trust:5};
+    if(ch === 'me') return {ch:'me', no:no, name:'나', role: roleHead(r.role) + ' · 내 세대', art:r.art || '', s:r.s, trust:5};
     var c = DLG[ch] || {};
     return {ch:ch, no:no, name:c.name || ch, role:c.role || '', art:c.art || '', s:r.s, trust:dlTrust(ch)};
   }
@@ -9294,7 +9344,8 @@
       '<div class="sh-side"><small>순위</small><div class="sh-rank"><b>'+(rank.rank || '—')+'</b><span>/ '+n+'</span></div></div>' +
       '<div class="sh-score"><small>생존 점수</small><b>'+rank.score+'</b>'+diffTxt+'</div>' +
       '</div>' +
-      '<p class="sh-who">'+esc(HANDLES[S.res]||S.res)+' · <b>'+esc(residentOf(S.res).unit)+'</b> · '+esc(residentOf(S.res).role)+'</p>' +
+      '<div class="sh-me">'+(residentOf(S.res).art ? '<img class="face" src="characters/'+esc(residentOf(S.res).art)+'" alt="" decoding="async">' : '<span class="face">'+esc((HANDLES[S.res]||S.res).replace('@','').charAt(0))+'</span>')+
+        '<p class="sh-who">'+esc(HANDLES[S.res]||S.res)+' · <b>'+esc(residentOf(S.res).unit)+'</b> · '+esc(residentOf(S.res).role)+'</p></div>' +
       '<p class="sh-formula">생존 점수 = 생존일×100 + 체력 + 정신력 + (전력+식량+의약+질서)÷2 + 소지품 가치</p>' +
       '<div class="sh-break">' +
       '<span>생존일 '+S.day+'일 · '+(S.day*100)+'</span>' +
@@ -9313,7 +9364,7 @@
         var row = rows[i], rr = row.r;
         h += '<div class="trow'+(row.me?' me':'')+'">' +
           '<span class="trank">'+(i+1)+'</span>' +
-          '<span class="twho"><b>'+esc(HANDLES[rr.no]||rr.no)+'</b><span>'+esc(rr.no)+(rr.role?' · '+esc(rr.role):'')+'</span></span>' +
+          '<span class="twho">'+resFace(rr, HANDLES[rr.no]||rr.no)+'<span class="tw"><b>'+esc(HANDLES[rr.no]||rr.no)+'</b><span>'+esc(rr.no)+(rr.role?' · '+esc(rr.role):'')+'</span></span></span>' +
           '<span class="tday">D'+(row.day||1)+'</span>' +
           '<span class="tscore">'+row.score+'<i>'+(row.me?'내 세대':'기록')+'</i></span>' +
           '</div>';
@@ -9333,7 +9384,7 @@
         var wr = waited[i];
         h += '<div class="trow waiting">' +
           '<span class="trank">–</span>' +
-          '<span class="twho"><b>'+esc(HANDLES[wr.no]||wr.no)+'</b><span>'+esc(wr.no)+' · '+esc(wr.role)+'</span></span>' +
+          '<span class="twho">'+resFace(wr, HANDLES[wr.no]||wr.no)+'<span class="tw"><b>'+esc(HANDLES[wr.no]||wr.no)+'</b><span>'+esc(wr.no)+' · '+esc(wr.role)+'</span></span></span>' +
           '<span class="tday">–</span>' +
           '<span class="tscore wait">대기 중</span>' +
           '</div>';
