@@ -124,8 +124,6 @@
   .btn.ghost{background:transparent;border-color:var(--line2);color:var(--dim);font-size:14px;min-height:48px;font-weight:600}
   .btn.small{min-height:44px;font-size:14px;margin-top:0;width:auto;padding:10px 16px}
   .btn[disabled]{opacity:.45}
-  .hero-note{font-size:12px;color:var(--faint);margin-top:10px;text-align:center}
-  .hero-note b{color:var(--dim);font-family:'JetBrains Mono',monospace;font-weight:500}
   .hero-fine{font-size:11.5px;color:var(--faint);margin-top:9px;line-height:1.6;text-align:center}
   .preview{margin-top:22px}
   .preview .pv-note{display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--faint);margin-bottom:9px}
@@ -178,8 +176,6 @@
   .field input:focus{outline:2px solid rgba(227,169,72,.55);outline-offset:1px;border-color:var(--gold)}
   .err{font-size:12.5px;color:var(--red);margin-top:10px}
   .fine{font-size:11.5px;color:var(--faint);margin-top:14px;line-height:1.7}
-  .demo-fill{margin-top:12px;border:1px dashed var(--line2);border-radius:12px;padding:11px 13px;display:flex;align-items:center;gap:10px;font-size:12.5px;color:var(--dim)}
-  .demo-fill b{color:var(--gold);font-family:'JetBrains Mono',monospace;font-weight:500}
 
   /* ---------- game bar ---------- */
   .gbar{display:flex;align-items:center;gap:10px;padding:6px 2px 12px;border-bottom:1px solid var(--line);margin-bottom:14px}
@@ -418,7 +414,6 @@
     .landing .hero{display:grid;grid-template-columns:1.05fr .95fr;gap:26px;align-items:center}
     .landing .hero-art{margin-top:0}
     .landing .hero-cta{margin-top:20px;max-width:340px}
-    .landing .hero-note{text-align:left}
     .landing .hero-fine{text-align:left}
     .steps{display:grid;grid-template-columns:1fr 1fr;gap:10px}
     .game-grid{display:grid;grid-template-columns:1.06fr .94fr;grid-template-areas:"places char" "places side";gap:16px;align-items:start}
@@ -8884,7 +8879,6 @@
       '<p class="hero-sub">100층을 걸어 다니며 단서를 모으고, 22:00까지 전력을 복구하는 생존 스토리 · 설치 없음</p>' +
       '<div class="hero-cta">' +
       (S.auth ? '<button class="btn primary" data-act="resume">이어서 플레이하기</button>' : '<button class="btn primary" data-act="start">입주번호로 시작하기</button>') +
-      '<p class="hero-note">데모 계정 <b>10K-0001</b> · PIN <b>2582</b></p>' +
       '<p class="hero-fine">입주번호와 PIN은 본인만 알고 있어야 합니다. 정식 입주 '+RESIDENTS.length+'세대가 각자의 입주번호·PIN으로 들어올 수 있습니다.</p>' +
       '</div></div>' +
       '<div class="hero-art">' + heroArt() + '</div></section>';
@@ -8943,8 +8937,7 @@
     h += '<div class="field"><label for="pinInput">PIN</label><input id="pinInput" type="password" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="4자리 숫자" value="'+esc(S._pin||'')+'"></div>';
     if(S._loginErr) h += '<p class="err">'+esc(S._loginErr)+'</p>';
     h += '<button class="btn primary" data-act="login">입주 확인</button>';
-    h += '<div class="demo-fill"><span>데모로 둘러보기</span><button class="btn small ghost" data-act="demoFill" style="margin-left:auto">10K-0001 / 2582 채우기</button></div>';
-    h += '<p class="fine">입주번호와 PIN은 본인만 알고 있어야 합니다. 이 데모는 서버 확인 없이 페이지 안의 값과 비교하며, 입력한 값은 어디에도 전송되지 않습니다.</p>';
+    h += '<p class="fine">입주번호와 PIN은 본인만 알고 있어야 합니다.</p>';
     h += '</div>';
     return h;
   }
@@ -9684,10 +9677,6 @@
     }
     else if(act === 'landing'){
       S.phase = 'landing'; save(); render(); try{window.scrollTo(0,0);}catch(err){}
-    }
-    else if(act === 'demoFill'){
-      S._no = '10K-0001'; S._pin = '2582'; S._loginErr = '';
-      render();
     }
     else if(act === 'login'){
       var noEl = document.getElementById('noInput'), pinEl = document.getElementById('pinInput');
