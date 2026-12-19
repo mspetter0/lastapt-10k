@@ -1438,6 +1438,7 @@
 <div id="app"></div>
 <div id="hintRoot"></div>
 <div class="toast" id="toast"></div>
+<script src="expedition.js"></script>
 <script>
 (function(){
   'use strict';
@@ -2054,6 +2055,14 @@
      stat:'기술', diff:4, eff:{power:-4,sanity:-4}, loot:[['battery',2]],
      out:'전기실 문은 열려 있었다. 차단기 하나가 내려가 있고, 다른 하나는 타 버렸다.'}
   ];
+  /* 층 원정(A~J동 × 1~99층): 코드는 game/expedition.js 에 있다 */
+  var EXP = window.LapExpedition ? window.LapExpedition({
+    KEY: KEY, NIGHT_AT: NIGHT_AT, ITEMS: ITEMS, RESIDENTS: RESIDENTS,
+    S: function(){ return S; }, meResident: function(){ return meResident(); },
+    esc: esc, fmt: fmt, resolve: resolve, applyEff: applyEff, addItem: addItem, statVal: statVal,
+    deltaChips: deltaChips, checkRow: checkRow, logAdd: logAdd, toast: toast, checkFail: checkFail,
+    save: save, render: render, paintOverlay: paintOverlay, refreshHud: refreshHud
+  }) : null;
 
   /* ============================================================
      상태
@@ -2400,6 +2409,7 @@
     d3Reset();
     d4Reset();
     d5Reset();
+    if(EXP) EXP.reset();
     S.phase = 'v5intro';
     logAdd('입주', no + ' · ' + residentOf(no).unit + ' 입주 확인');
     save();
@@ -3990,6 +4000,7 @@
     refreshHud();
   }
   function ovClose(){
+    if(S.ov === 'expFloor' && EXP) EXP.back();
     S.ov = null;
     S.lastTrav = null;
     var root = document.getElementById('ovRoot');
@@ -4040,6 +4051,7 @@
     if(ov === 'inspect') return insHtml();
     if(ov === 'travelResult') return travResHtml();
     if(ov === 'locked') return lockedHtml();
+    if(EXP && EXP.owns(ov)) return EXP.html(ov);
     return '';
   }
   function tutHtml(){
@@ -4151,6 +4163,10 @@
         '<span class="qs-i"><svg><use href="#i-'+(t.id==='roof'?'roof':(t.id==='b1'?'vent':(t.id==='hall101'?'elev':(t.id==='f98'?'bolt':'stairs'))))+'"/></svg></span>' +
         '<span class="qs-m"><b>'+t.name+'</b><span>'+(locked?'철문이 잠겨 있다 · D'+t.minDay+'에 열린다':t.sub)+'</span></span>' +
         '<span class="qs-go">'+(locked?'잠김':t.mins+'분')+'</span></button>';
+    }
+    if(EXP){
+      h += '<button class="qspot" data-act="expOpen"><span class="qs-i"><svg><use href="#i-tower"/></svg></span>' +
+        '<span class="qs-m"><b>층 원정</b><span>A~J동 1~99층 · 층마다 다른 세대와 위험</span></span><span class="qs-go">→</span></button>';
     }
     h += '</div><div class="sh-actions"><button class="btn ghost" data-act="ovClose">돌아가기</button></div>';
     return h;
@@ -10058,7 +10074,9 @@
     else if(act === 'travel'){
       doTravel(t.getAttribute('data-id'));
     }
+    else if(act.indexOf('exp') === 0 && EXP){ EXP.act(act, t); }
     else if(act === 'back100'){
+      if(EXP) EXP.back();
       S.ov = null; S.lastTrav = null;
       var from = S.travelFrom || 'elev';
       if(from === 'stair'){ S.px = 90; S.py = 340; }
