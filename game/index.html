@@ -2113,6 +2113,7 @@
       order: lsNum('order',48),
       res: lsGet('res','10K-0001'),
       token: lsGet('token',''),
+      resume: lsGet('resume',''),
       items: lsJson('items', null),
       log: lsJson('log', []),
       exploreRes: null,
@@ -2149,7 +2150,12 @@
                  'v9intro','v9deduce','v9assign','v9puzzle','v9night','v9end'];
     if(known.indexOf(s.phase) < 0) s.phase = s.auth ? 'explore' : 'landing';
     /* 서버 로그인 도입 전에 들어온 세션(토큰 없음)은 다시 로그인하게 한다. */
-    if(s.auth && !s.token){ s.auth = false; s.phase = 'landing'; }
+    if(s.auth && !s.token){
+      /* 하던 게임은 그대로 두고, 로그인만 다시 받는다(로그인 후 이 장면으로 돌아간다). */
+      s.resume = s.phase || 'explore';
+      try{ localStorage.setItem(KEY+'resume', s.resume); }catch(e){}
+      s.auth = false; s.phase = 'landing';
+    }
     if(!s.auth && s.phase !== 'landing' && s.phase !== 'login') s.phase = 'landing';
     if(s.phase==='end' && s.ended!=='win') s.phase = s.ended ? 'fail' : 'explore';
     if(s.phase==='fail' && !s.ended) s.phase = 'explore';
@@ -2184,6 +2190,7 @@
     localStorage.setItem(KEY+'order', String(S.order));
     localStorage.setItem(KEY+'res', S.res);
     localStorage.setItem(KEY+'token', S.token||'');
+    localStorage.setItem(KEY+'resume', S.resume||'');
     localStorage.setItem(KEY+'items', JSON.stringify(S.items));
     localStorage.setItem(KEY+'log', JSON.stringify(S.log));
     localStorage.setItem(KEY+'night', S.night);
@@ -2357,11 +2364,24 @@
       {method:'POST', headers: liveHeaders(), body: JSON.stringify({p_code: no, p_pin: pin})}, 8000)
       .then(function(r){
         if(!r || !r.ok || !r.token) return {ok:false, error:(r && r.error) || 'LOGIN_FAILED'};
-        startGame(r.code || no, r.token);
+        var code = r.code || no;
+        if(S.resume && S.res === code) resumeGame(r.token);
+        else startGame(code, r.token);
         return {ok:true};
       }, function(){ return {ok:false, error:'NETWORK'}; });
   }
+  /* 서버 로그인 도입 전부터 하던 게임: 진행 상황을 지우지 않고 토큰만 받아 이어 간다. */
+  function resumeGame(token){
+    S.token = token;
+    S.auth = true;
+    S.phase = S.resume || 'explore';
+    S.resume = '';
+    save();
+    livePush(true);
+    liveLoad();
+  }
   function startGame(no, token){
+    S.resume = '';
     S.token = token;
     S.auth = true;
     S.phase = 'explore';
