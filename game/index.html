@@ -1454,7 +1454,8 @@
 
   /* ---------------- 실시간 랭킹 (Supabase public.game_scores) ----------------
      · 순위: table game_scores 를 anon 키로 SELECT (RLS: 공개 읽기)
-     · 저장: rpc submit_game_score (서버에서 입주번호·범위 검증)
+     · 저장: rpc submit_game_score_v2 (로그인 토큰 필수, 최고 점수만 유지)
+     · 로그인: rpc game_login (PIN 은 서버에서만 확인)
      · GitHub Pages 는 Supabase REST 를 직접 부르고,
        미니앱(외부 네트워크 차단)은 같은 일을 하는 페이지 백엔드 api/... 로 넘어간다. */
   var LIVE = {
@@ -1489,10 +1490,19 @@
       });
     });
   }
+  /* 서버가 한 번에 주는 행 수(기본 1000)를 넘어도 잘리지 않게 나눠 받는다. */
   function liveDirectGet(){
-    return liveJson(LIVE.url + '/rest/v1/game_scores?select=' + LIVE_SELECT + '&order=score.desc',
-      {headers: liveHeaders(), cache: 'no-store'}, 4500)
-      .then(function(rows){ return {mode: 'direct', rows: rows}; });
+    var PAGE = 500, all = [];
+    function page(off){
+      return liveJson(LIVE.url + '/rest/v1/game_scores?select=' + LIVE_SELECT
+          + '&order=score.desc,resident_code.asc&limit=' + PAGE + '&offset=' + off,
+        {headers: liveHeaders(), cache: 'no-store'}, 4500)
+        .then(function(rows){
+          rows = rows || []; all = all.concat(rows);
+          return rows.length < PAGE ? {mode: 'direct', rows: all} : page(off + PAGE);
+        });
+    }
+    return page(0);
   }
   function liveApiGet(){
     return liveJson('api/scores', {cache: 'no-store'}, 7000)
@@ -1531,17 +1541,17 @@
   }
   /* 내 세대의 지금 상태를 서버에 올린다(같은 세대는 한 행만 유지). */
   function livePush(force){
-    if(!S.auth || !S.res) return Promise.resolve(false);
+    if(!S.auth || !S.res || !S.token) return Promise.resolve(false);
     var now = Date.now();
     if(!force && now - liveLastPush < 6000) return Promise.resolve(false);
     liveLastPush = now;
     var body = {
-      p_code: S.res, p_day: S.day, p_score: myScore(), p_hp: Math.round(S.hp),
+      p_token: S.token, p_day: S.day, p_score: myScore(), p_hp: Math.round(S.hp),
       p_mental: Math.round(S.sanity), p_res_sum: Math.round(S.power + S.food + S.med + S.order),
       p_item_value: itemValue()
     };
     var direct = function(){
-      return liveJson(LIVE.url + '/rest/v1/rpc/submit_game_score',
+      return liveJson(LIVE.url + '/rest/v1/rpc/submit_game_score_v2',
         {method: 'POST', headers: liveHeaders(), body: JSON.stringify(body)}, 5000)
         .then(function(row){ if(!row || !row.resident_code) throw new Error('no row'); return {mode: 'direct', row: row}; });
     };
@@ -1684,17 +1694,7 @@
     '10K-0033':'@0_0.panacea','10K-0034':'@sia._.92','10K-0035':'@miho55.cafe','10K-0036':'@n1xod_','10K-0037':'@duripie'
   };
   /* 코드표(resident_codes_2026-12-11.csv·json)와 같은 PIN. 정식 입주민이 각자 입주번호로 들어온다. */
-  var PINS = {
-    '10K-0001':'2582','10K-0002':'4177','10K-0004':'5195','10K-0005':'5823',
-    '10K-0006':'9074','10K-0007':'3642','10K-0009':'6727',
-    '10K-0010':'7330','10K-0011':'5899','10K-0012':'5487','10K-0013':'6202',
-    '10K-0014':'9317','10K-0015':'1207','10K-0016':'7308','10K-0018':'4574',
-    '10K-0019':'3663','10K-0021':'8272','10K-0022':'9393','10K-0023':'8162',
-    '10K-0024':'3770','10K-0025':'3958','10K-0026':'1718','10K-0027':'8491',
-    '10K-0028':'6027','10K-0030':'8687','10K-0031':'5754','10K-0032':'9070',
-    '10K-0033':'8051','10K-0034':'3761','10K-0035':'5008','10K-0036':'2975',
-    '10K-0037':'1145'
-  };
+  /* PIN 확인은 서버(rpc game_login)에서 한다. 클라이언트에는 PIN을 두지 않는다. */
 
   /* ---------------- days ---------------- */
   var DAYS = {
@@ -2112,6 +2112,7 @@
       med: lsNum('med',44),
       order: lsNum('order',48),
       res: lsGet('res','10K-0001'),
+      token: lsGet('token',''),
       items: lsJson('items', null),
       log: lsJson('log', []),
       exploreRes: null,
@@ -2147,6 +2148,8 @@
                  'v8intro','v8deduce','v8assign','v8puzzle','v8night',
                  'v9intro','v9deduce','v9assign','v9puzzle','v9night','v9end'];
     if(known.indexOf(s.phase) < 0) s.phase = s.auth ? 'explore' : 'landing';
+    /* 서버 로그인 도입 전에 들어온 세션(토큰 없음)은 다시 로그인하게 한다. */
+    if(s.auth && !s.token){ s.auth = false; s.phase = 'landing'; }
     if(!s.auth && s.phase !== 'landing' && s.phase !== 'login') s.phase = 'landing';
     if(s.phase==='end' && s.ended!=='win') s.phase = s.ended ? 'fail' : 'explore';
     if(s.phase==='fail' && !s.ended) s.phase = 'explore';
@@ -2180,6 +2183,7 @@
     localStorage.setItem(KEY+'med', String(S.med));
     localStorage.setItem(KEY+'order', String(S.order));
     localStorage.setItem(KEY+'res', S.res);
+    localStorage.setItem(KEY+'token', S.token||'');
     localStorage.setItem(KEY+'items', JSON.stringify(S.items));
     localStorage.setItem(KEY+'log', JSON.stringify(S.log));
     localStorage.setItem(KEY+'night', S.night);
@@ -2344,10 +2348,21 @@
     if(S.order <= 0){ fail('건물의 질서가 무너졌다'); return true; }
     return false;
   }
+  /* 서버에서 PIN을 확인하고 세션 토큰을 받는다. 결과: Promise<{ok, error}> */
   function doLogin(no, pin){
     no = String(no||'').trim().toUpperCase();
     pin = String(pin||'').trim();
-    if(!PINS[no] || PINS[no] !== pin) return false;
+    if(!no || !pin) return Promise.resolve({ok:false, error:'LOGIN_FAILED'});
+    return liveJson(LIVE.url + '/rest/v1/rpc/game_login',
+      {method:'POST', headers: liveHeaders(), body: JSON.stringify({p_code: no, p_pin: pin})}, 8000)
+      .then(function(r){
+        if(!r || !r.ok || !r.token) return {ok:false, error:(r && r.error) || 'LOGIN_FAILED'};
+        startGame(r.code || no, r.token);
+        return {ok:true};
+      }, function(){ return {ok:false, error:'NETWORK'}; });
+  }
+  function startGame(no, token){
+    S.token = token;
     S.auth = true;
     S.phase = 'explore';
     S.day = 1; S.slot = 0; S.time = START_TIME;
@@ -9182,7 +9197,7 @@
     h += '<h1 class="h1">입주번호 인증</h1>';
     h += '<p class="lead">정식 입주민에게 발급된 입주번호와 PIN을 입력하세요. 정식 입주 <b>'+RESIDENTS.length+'세대</b>가 각자의 입주번호와 PIN으로 입장합니다.</p>';
     h += '<div class="field"><label for="noInput">입주번호</label><input id="noInput" inputmode="text" autocomplete="off" autocapitalize="characters" placeholder="10K-0000" value="'+esc(S._no||'')+'"></div>';
-    h += '<div class="field"><label for="pinInput">PIN</label><input id="pinInput" type="password" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="4자리 숫자" value="'+esc(S._pin||'')+'"></div>';
+    h += '<div class="field"><label for="pinInput">PIN</label><input id="pinInput" type="password" inputmode="numeric" autocomplete="off" maxlength="8" placeholder="숫자 PIN" value="'+esc(S._pin||'')+'"></div>';
     if(S._loginErr) h += '<p class="err">'+esc(S._loginErr)+'</p>';
     h += '<button class="btn primary" data-act="login">입주 확인</button>';
     h += '<p class="fine">입주번호와 PIN은 본인만 알고 있어야 합니다.</p>';
@@ -9986,14 +10001,19 @@
       var noEl = document.getElementById('noInput'), pinEl = document.getElementById('pinInput');
       var no = noEl ? noEl.value : '', pin = pinEl ? pinEl.value : '';
       S._no = no; S._pin = pin;
-      if(doLogin(no, pin)){
-        S._loginErr = ''; render(); try{window.scrollTo(0,0);}catch(err){}
-        if(S.phase !== 'v5intro') toast(S.res + ' · ' + residentOf(S.res).unit + ' 입주 확인');
-        if(S.phase !== 'v5intro' && !S.tut){ S.tut = true; save(); S.ov = 'tut'; paintOverlay(); }
-      } else {
-        S._loginErr = '입주번호 또는 PIN이 맞지 않습니다. 관리사무소에서 받은 입주번호와 4자리 PIN을 확인해 주세요.';
-        render();
-      }
+      S._loginErr = '확인 중입니다…'; render();
+      doLogin(no, pin).then(function(res){
+        if(res.ok){
+          S._loginErr = ''; render(); try{window.scrollTo(0,0);}catch(err){}
+          if(S.phase !== 'v5intro') toast(S.res + ' · ' + residentOf(S.res).unit + ' 입주 확인');
+          if(S.phase !== 'v5intro' && !S.tut){ S.tut = true; save(); S.ov = 'tut'; paintOverlay(); }
+        } else {
+          S._loginErr = res.error === 'LOGIN_LOCKED' ? '여러 번 틀려서 15분 동안 로그인이 잠겼습니다. 잠시 후 다시 시도해 주세요.'
+            : res.error === 'NETWORK' ? '서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.'
+            : '입주번호 또는 PIN이 맞지 않습니다. 관리사무소에서 받은 입주번호와 PIN을 확인해 주세요.';
+          render();
+        }
+      });
     }
     else if(act === 'tutDone' || act === 'ovClose'){
       ovClose();

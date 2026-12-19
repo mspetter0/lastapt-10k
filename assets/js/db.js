@@ -523,10 +523,19 @@
         if (!base || !anon) return Promise.reject(err('CONFIG'));
         return Promise.resolve();
       },
+      // 서버가 한 번에 주는 행 수(Supabase 기본 1000)를 넘어도 잘리지 않게 나눠 받는다.
       listUnits: function () {
+        var PAGE = 1000, all = [];
         var q = '/rest/v1/units?select=id,unit_code,dong,floor,unit,handle,role,grade,status,resident_no,created_at,confirmed_at'
-          + '&status=in.(PENDING,CONFIRMED)&order=created_at.asc';
-        return request(q, { method: 'GET' });
+          + '&status=in.(PENDING,CONFIRMED)&order=created_at.asc,id.asc';
+        function page(off) {
+          return request(q + '&limit=' + PAGE + '&offset=' + off, { method: 'GET' }).then(function (rows) {
+            rows = rows || [];
+            all = all.concat(rows);
+            return rows.length < PAGE ? all : page(off + PAGE);
+          });
+        }
+        return page(0);
       },
       apply: function (payload) {
         return this._rpc('apply_unit', {
