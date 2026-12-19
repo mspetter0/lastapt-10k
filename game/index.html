@@ -2022,6 +2022,8 @@
         x:roomCX(i), y:256, stat:'사회', diff:3, mins:3, risk:6, eff:{}, loot:[],
         out:'문을 두드렸다. 안에서 발소리가 멈췄다. 대답은 없었다. 잠글쇠가 걸려 있다.'});
     }
+    /* v10: 오늘 다른 층에서 올라온 방문 입주민(자동 생성 대화) */
+    list = list.concat(genVisitorsFor(day));
     EX.pDay = day; EX.pCache = list;
     return list;
   }
@@ -2403,6 +2405,7 @@
     S.night = ''; S.nightRes = null; S.ended = ''; S.prevRank = 0; S.ret='explore';
     S.px = SPAWN_X; S.py = SPAWN_Y; S.done = []; S.lockDone = false; S.home = true;
     S.hintKeys = HK_TOTAL; S.hintSeen = [];
+    genNewRun();           /* v10: 판마다 방문 입주민과 대사가 바뀐다 */
     resetWorld();
     v5Reset();
     d2Reset();
@@ -3247,7 +3250,7 @@
       var x = p.x, y = p.y;
       ctx.fillStyle = P.shadow;
       ctx.beginPath(); ctx.ellipse(x, y+14, 13, 5, 0, 0, Math.PI*2); ctx.fill();
-      ctx.fillStyle = '#4a5f7f';
+      ctx.fillStyle = p.visitor ? '#6b5a8e' : '#4a5f7f';   /* 방문 입주민은 보랏빛 외투 */
       roundRect(ctx, x-10, y-10, 20, 24, 6); ctx.fill();
       ctx.fillStyle = '#e0b48c';
       ctx.beginPath(); ctx.arc(x, y-18, 7, 0, Math.PI*2); ctx.fill();
@@ -4893,6 +4896,282 @@
   }
   dlLoad();
 
+  /* ============================================================
+     v10 · 입주민 자동 대화 (방문 입주민)
+     ------------------------------------------------------------
+     손으로 쓴 대화(DLG)가 없는 입주민에게, 역할 키워드·스탯·그날의 위기를
+     재료로 대화 노드를 조합해 만든다. 같은 판·같은 날에는 같은 대사가 나오도록
+     입주번호·판 시드·날짜로 만든 시드 난수만 쓴다.
+     · 하루에 두 명이 다른 층에서 100층 복도로 올라온다(방문 입주민).
+     · 생성된 대화는 DLG['gen_<입주번호>']에 들어가 기존 대화 화면·친밀도·보상을 그대로 쓴다.
+     · RESIDENTS에 새 입주민이 추가되면 코드 수정 없이 방문 후보가 된다.
+     ============================================================ */
+  var GEN_PREFIX = 'gen_';
+  var GEN_PER_DAY = 2;
+  var GEN_SLOTS = [{x:600, y:346}, {x:1750, y:372}];
+
+  /* DLG가 이미 있는 입주민(손으로 쓴 대화의 주인)은 방문 후보에서 뺀다 */
+  function genScripted(){
+    var out = {}, k;
+    for(k in V5UNIT){ if(V5UNIT.hasOwnProperty(k) && k !== 'me') out[V5UNIT[k]] = true; }
+    return out;
+  }
+
+  /* ---------- 시드 난수 ---------- */
+  function genHash(str){
+    var h = 2166136261 >>> 0, i;
+    str = String(str);
+    for(i=0;i<str.length;i++){ h ^= str.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
+    return h >>> 0;
+  }
+  function genRng(seed){
+    var a = seed >>> 0;
+    return function(){
+      a = (a + 0x6D2B79F5) >>> 0;
+      var t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  function genPick(rng, arr){ return arr[Math.floor(rng() * arr.length) % arr.length]; }
+  /* 판 시드: 새 게임을 시작할 때마다 바뀐다(이어 하던 판은 입주번호로 대신한다) */
+  function genRunSeed(){
+    var v = l4Get('gseed', '');
+    if(!v){ v = String(genHash(S.res || '10K-0001')); }
+    return v;
+  }
+  function genNewRun(){
+    l4Set('gseed', String((Date.now() ^ Math.floor(Math.random() * 1e9)) >>> 0));
+  }
+
+  /* ---------- 한국어 조사 ---------- */
+  function genHasBatchim(word){
+    var s = String(word || ''), c = s.charCodeAt(s.length - 1);
+    if(c >= 0xAC00 && c <= 0xD7A3) return (c - 0xAC00) % 28 !== 0;
+    /* 숫자는 읽는 소리로: 영·일·삼·육·칠·팔은 받침이 있다 */
+    return /[013678]$/.test(s);
+  }
+  function josa(word, withB, withoutB){ return word + (genHasBatchim(word) ? withB : withoutB); }
+
+  /* ---------- 역할 분류 (assets/js/roles.js 8분류를 게임용으로 줄인 것) ---------- */
+  var GEN_CATS = [
+    {key:'medical', words:['의사','간호','주사','약사','치료','응급','심리','상담','구급']},
+    {key:'rescue',  words:['소방','소화기','경찰','군인','경비','구조']},
+    /* 기술이 음식보다 먼저: '기술자'의 '술'이 술집으로 잡히지 않게 */
+    {key:'tech',    words:['전기','기술','수리','고물','엔지니어','정비','개발','기장']},
+    {key:'food',    words:['요리','농부','캔','음식','빈츠','초코','삼다수','생수','술','포차','제과','빵','카페']},
+    {key:'care',    words:['유치원','원장','보육','선생','미용','고양이','길냥','강아지','옷']},
+    {key:'art',     words:['가수','노래','음악','배우','방송','애청자','작가','그림']},
+    {key:'sport',   words:['야구','선수','트레이너','운동','헬스','축구','농구']},
+    /* '사장'·'대표'는 흔해서 맨 뒤: 노래방 사장은 예술, 고물상 사장은 기술로 먼저 잡힌다 */
+    {key:'law',     words:['판사','대법관','변호','검사','총괄','대표','사장','회장']}
+  ];
+  function genCat(role){
+    var t = String(role || ''), i, j;
+    for(i=0;i<GEN_CATS.length;i++){
+      for(j=0;j<GEN_CATS[i].words.length;j++){ if(t.indexOf(GEN_CATS[i].words[j]) >= 0) return GEN_CATS[i].key; }
+    }
+    return 'mystery';
+  }
+
+  /* ---------- 대사 재료 ---------- */
+  var GEN_VOICE = {
+    medical:{open:['다친 사람 없어요? …없으면 다행이고.','손 좀 보여 줘요. 떨리면 말해요.','약은 세는 게 아니라 나누는 거예요.'],
+             again:'붕대 감고 있어요. 급하면 다시 불러요.', item:'구급상자', bubble:['다친 사람 없어요?','손, 떨리네요.']},
+    rescue: {open:['위층 상황 보러 올라왔어. 몇 명이야?','계단은 내가 봤어. 여긴 어때?','문 손잡이부터 만져 봐. 뜨거우면 열지 마.'],
+             again:'순찰 중이야. 나중에 얘기해.', item:'손전등', bubble:['몇 명이야, 여기?','문 손잡이 먼저.']},
+    law:    {open:['위층이 시끄럽다길래 올라왔습니다. 정리가 필요해 보이네요.','규칙이 없으면, 내일은 더 시끄러워집니다.','누가 결정합니까, 이 층은?'],
+             again:'회의 준비 중입니다. 다음에 오세요.', item:'서류철', bubble:['누가 결정합니까?','정리가 필요하군요.']},
+    food:   {open:['배고프지? 표정 보니까 알겠다.','먹을 거 조금 들고 올라왔어. 나눌 사람이 있나 해서.','물 한 모금이 사람을 살려.'],
+             again:'아껴 먹어. 내일도 먹어야 하니까.', item:'캔', bubble:['배고프지?','물 한 모금 할래?']},
+    tech:   {open:['배선 소리가 이상해서 올라왔어. 들려?','고칠 수 있는 건 고치고, 못 고치는 건 버려야지.','공구 하나면 문 하나 연다.'],
+             again:'지금 납땜 중이야. 이따 봐.', item:'공구', bubble:['배선 소리, 들려?','공구 하나면 돼.']},
+    care:   {open:['다들 무서워해요. 어른도 아이도.','혼자 있지 마요. 같이 있으면 덜 추워요.','이불 한 장만 있어도 밤이 짧아져요.'],
+             again:'애들 재우는 중이에요. 조용히 해 줘요.', item:'담요', bubble:['혼자 있지 마요.','같이 있으면 덜 추워요.']},
+    art:    {open:['조용하면 더 무서워. 노래라도 할까?','이 복도, 소리가 잘 울리네. 공연장 같다.','사람들이 웃으면 불이 꺼져도 버틴다니까.'],
+             again:'목 아껴야 돼. 오늘 밤에 써야 하거든.', item:'라디오', bubble:['노래라도 할까?','소리가 잘 울리네.']},
+    sport:  {open:['계단 서른 층, 몸 풀기로는 딱이야.','힘쓸 일 있으면 불러. 그게 내 일이야.','숨 고르고. 들이쉬고, 내쉬고.'],
+             again:'몸 식히는 중. 나중에 와.', item:'망치', bubble:['힘쓸 일 있어?','숨 고르고.']},
+    mystery:{open:['…아, 저 원래 여기 살았어요. 아무도 몰랐지만.','저를 본 사람이 별로 없죠. 그게 편해요.','조용히 올라왔어요. 아무도 눈치 못 챘죠?'],
+             again:'…없는 척할게요. 지나가세요.', item:'쪽지', bubble:['…저 여기 있어요.','아무도 몰랐죠?']}
+  };
+  var GEN_CRISIS = {
+    1:{n:'정전', thing:'차단기', worry:['불이 또 꺼지면, 위층은 아무것도 못 해.','전력이 반밖에 안 남았다던데, 진짜예요?']},
+    2:{n:'불', thing:'방화문', worry:['어젯밤 연기 냄새, 우리 층까지 왔어.','불이 나면 누가 끄냐고, 다들 묻고 있어.']},
+    3:{n:'연기', thing:'약품 상자', worry:['약이 녹았다는 소문이 돌아. 사실이야?','문틈으로 연기가 새. 막을 수 있을까?']},
+    4:{n:'열린 문', thing:'잠금 기록', worry:['문이 또 열렸대. 누가 연 거야?','이제 누굴 믿어야 할지 모르겠어.']},
+    5:{n:'마지막 밤', thing:'계단', worry:['오늘 밤이 마지막이라던데. 다 같이 나갈 수 있어?','계단이 막혔다는 말이 돌아. 어느 쪽이 맞아?']}
+  };
+  /* 스탯별 선택지 틀. {thing}·{n}·{who}는 생성할 때 채운다. */
+  var GEN_CHOICE = {
+    '체력':[
+      {label:'같이 {thing} 쪽을 지킨다', hint:'몸으로 버틴다', eff:{hp:-3,order:4},
+       reply:'둘이 나란히 {thing} 앞에 섰다. {who} 숨이 조금 고르게 돌아왔다.'},
+      {label:'짐을 대신 들어 준다', hint:'계단을 같이 오른다', eff:{hp:-4,sanity:3},
+       reply:'짐은 생각보다 무거웠다. {who} 웃었다. “올라오길 잘했네.”'}],
+    '기술':[
+      {label:'{thing}부터 같이 본다', hint:'고칠 수 있는지 확인한다', eff:{power:4,hp:-1},
+       reply:'나사 두 개가 헐거웠다. 조이고 나니 {thing}에서 나던 소리가 멎었다.'},
+      {label:'층 사이 신호를 맞춘다', hint:'위·아래층 연락 방법', eff:{power:2,order:3},
+       reply:'세 번 두드리면 괜찮다는 뜻. {who} 그 박자를 손바닥에 외웠다.'}],
+    '의료':[
+      {label:'다친 데가 없는지 살핀다', hint:'손목·발목부터', eff:{med:3,sanity:2},
+       reply:'발목이 조금 부어 있었다. 감아 주자 {who} 처음으로 앉았다.'},
+      {label:'약을 나눠 준다', hint:'내 몫에서 조금', eff:{med:-2,order:4},
+       reply:'알약 두 개. {who} 손바닥 위에서 한참 내려다봤다.'}],
+    '사회':[
+      {label:'{n} 이야기를 들어 준다', hint:'말을 끊지 않는다', eff:{sanity:4,order:2},
+       reply:'한참을 말하고 나서야 {who} 숨을 쉬었다. “…들어 줘서 고마워.”'},
+      {label:'100층 사람들을 소개한다', hint:'혼자가 아니라고 알려 준다', eff:{order:4,sanity:1},
+       reply:'포차, 판사, 군인. 이름을 하나씩 말할 때마다 {who} 고개를 끄덕였다.'}],
+    '자원':[
+      {label:'먹을 것을 나눈다', hint:'내 몫에서 한 끼', eff:{food:-3,sanity:4,order:2},
+       reply:'캔 하나를 반으로 나눴다. {who} 천천히, 아주 천천히 먹었다.'},
+      {label:'물물교환을 제안한다', hint:'필요한 것끼리 바꾼다', eff:{food:3,sanity:-1},
+       reply:'흥정은 짧았다. 서로 손해 본 표정이었지만, 둘 다 조금 웃었다.'}]
+  };
+  var GEN_COLD = [
+    {label:'바쁘다며 돌려보낸다', hint:'오늘은 여유가 없다', stat:'자원', trust:-1, eff:{sanity:-2},
+     reply:'{who} 말없이 계단 쪽으로 돌아섰다. 발소리가 오래 들렸다.'},
+    {label:'가진 걸 먼저 묻는다', hint:'무엇을 들고 왔는지', stat:'사회', trust:0, eff:{food:2},
+     reply:'{who} 주머니를 뒤집어 보였다. “이게 다야. …필요하면 가져가.”'}
+  ];
+  var GEN_STATS = ['체력','기술','의료','사회','자원'];
+
+  function genFill(t, ctx){
+    return String(t || '').replace(/\{thing\}/g, ctx.thing).replace(/\{n\}/g, ctx.n).replace(/\{who\}/g, ctx.who);
+  }
+  function genTopStats(s){
+    var arr = GEN_STATS.slice();
+    arr.sort(function(a, b){ return (s[b] || 0) - (s[a] || 0) || GEN_STATS.indexOf(a) - GEN_STATS.indexOf(b); });
+    return arr;
+  }
+  function genFloorOf(unit){ var m = /(\d+)층/.exec(unit || ''); return m ? parseInt(m[1], 10) : 0; }
+  function genName(r){
+    var h = roleHead(r.role);
+    if(!h || h.indexOf('입주민') === 0) return '이웃 ' + r.no.slice(-4);
+    return h;
+  }
+  function genArrival(r){
+    var f = genFloorOf(r.unit);
+    if(f === 100) return r.unit + '에서 건너왔다';
+    if(f === 99) return '바로 아래층 ' + r.unit + '에서 올라왔다';
+    if(f >= 90) return r.unit + '에서 계단 ' + (100 - f) + '층을 올라왔다';
+    return r.unit + '에서 계단 ' + (100 - f) + '층을 쉬지 않고 올라왔다';
+  }
+
+  /* 한 사람·한 날의 대화 노드를 만든다 */
+  function genNode(r, day, salt, top, mine){
+    var rng = genRng(genHash(genRunSeed() + '|' + r.no + '|' + day + '|' + salt));
+    var cat = genCat(r.role), V = GEN_VOICE[cat], C = GEN_CRISIS[day] || GEN_CRISIS[1];
+    var name = genName(r), ctx = {thing:C.thing, n:C.n, who:josa(name, '은', '는')};
+    var base = 3 + (day >= 3 ? 1 : 0);
+    var choices = [], used = {};
+    /* ① 그 사람의 장기로 함께 — 친밀도 +1, 쉬운 판정 */
+    var st1 = top[0], t1 = genPick(rng, GEN_CHOICE[st1]);
+    choices.push({label:genFill(t1.label, ctx), hint:genFill(t1.hint, ctx) + ' · ' + name + '의 장기', stat:st1,
+      diff:base, trust:1, eff:t1.eff, reply:genFill(t1.reply, ctx)});
+    used[st1] = true;
+    /* ② 내가 잘하는 것으로 돕기 — 친밀도 +1, 판정은 조금 어렵고 효과가 크다 */
+    var st2 = mine[0] !== st1 ? mine[0] : (mine[1] || top[1]);
+    var t2 = genPick(rng, GEN_CHOICE[st2]), e2 = {}, k;
+    for(k in t2.eff){ if(t2.eff.hasOwnProperty(k)) e2[k] = t2.eff[k] > 0 ? t2.eff[k] + 2 : t2.eff[k]; }
+    choices.push({label:genFill(t2.label, ctx), hint:genFill(t2.hint, ctx), stat:st2,
+      diff:base + 1, trust:1, eff:e2, reply:genFill(t2.reply, ctx)});
+    used[st2] = true;
+    /* ③ 거리 두기 — 친밀도 0~−1, 작은 이득 */
+    var t3 = genPick(rng, GEN_COLD);
+    choices.push({label:t3.label, hint:t3.hint, stat:t3.stat, diff:base - 1, trust:t3.trust, eff:t3.eff, reply:genFill(t3.reply, ctx)});
+    /* 선택지 순서도 시드로 섞는다(①이 늘 맨 위면 정답 찾기가 된다) */
+    for(var i=choices.length-1;i>0;i--){ var j = Math.floor(rng() * (i + 1)); var tmp = choices[i]; choices[i] = choices[j]; choices[j] = tmp; }
+    var opener = genPick(rng, V.open), worry = genPick(rng, C.worry);
+    var text = salt === 'first'
+      ? '(' + genArrival(r) + ') ' + opener + ' ' + worry
+      : '또 보네. ' + worry;
+    return {text:text, choices:choices,
+      closeLine:'“' + (day >= 5 ? '오늘 밤, 살아서 또 보자.' : '내일도 올라올게. 문 잠그고 자.') + '”'};
+  }
+
+  function genBuild(r, day){
+    var key = GEN_PREFIX + r.no, cat = genCat(r.role), V = GEN_VOICE[cat], name = genName(r);
+    var me = residentOf(S.res || '10K-0001');
+    var top = genTopStats(r.s || {}), mine = genTopStats(me.s || {});
+    var itemId = '', sk;
+    for(sk in (r.start || {})){ if(r.start.hasOwnProperty(sk) && ITEMS[sk]){ itemId = sk; break; } }
+    var rng = genRng(genHash(genRunSeed() + '|' + r.no + '|' + day + '|bubble'));
+    var c = {
+      name:name, role:roleHead(r.role) + ' · 방문', unit:r.unit, art:r.art || '', ini:name.charAt(0),
+      generated:true, no:r.no,
+      again:V.again,
+      first:genNode(r, day, 'first', top, mine),
+      repeat:genNode(r, day, 'repeat', top, mine),
+      bubble:genPick(rng, V.bubble),
+      reward3:{item:itemId, sanity:4, line:''},
+      reward5:{order:5, sanity:5, clue:name + '의 부탁',
+        line:'“' + genFarewell(cat) + '” ' + josa(name, '은', '는') + ' 그렇게 말하고 계단을 내려갔다.'}
+    };
+    if(!itemId) c.reward3.line = josa(name, '이', '가') + ' 어깨를 두드렸다. “올라온 값은 했지?”';
+    else c.reward3.line = josa(name, '이', '가') + ' 주머니에서 ' + josa(ITEMS[itemId].name, '을', '를') + ' 꺼내 건넸다. “올라온 값이야.”';
+    DLG[key] = c;
+    if(DL.trust[key] === undefined){
+      DL.trust[key] = clamp(l4Num('trust_'+key, 0), 0, 5);
+      DL.met[key] = l4Get('met_'+key, '0') === '1';
+      DL.day[key] = l4Num('day_'+key, 0);
+      DL.r3[key] = l4Get('r3_'+key, '0') === '1';
+      DL.r5[key] = l4Get('r5_'+key, '0') === '1';
+      DL.d4[key] = false;
+    }
+    return c;
+  }
+  function genFarewell(cat){
+    return {
+      medical:'다친 사람 생기면, 몇 층이든 불러. 계단은 내가 뛸게.',
+      rescue:'우리 층 사람들한테도 말해 둘게. 100층은 혼자가 아니라고.',
+      law:'오늘 일은 기록해 두겠습니다. 당신 이름으로.',
+      food:'내일 아침엔 우리 층 몫까지 들고 올게.',
+      tech:'배선도는 외워 뒀어. 불 나가면 내가 먼저 올라온다.',
+      care:'아이들한테 당신 얘기 해 줬어요. 무섭지 않은 어른이 있다고.',
+      art:'오늘 밤, 복도에서 노래할게. 다들 문 열고 들어.',
+      sport:'계단 막히면 나부터 불러. 업고라도 올라갈게.',
+      mystery:'…이제 한 명은 저를 아네요. 그거면 됐어요.'
+    }[cat] || '또 올게.';
+  }
+
+  /* 그날 올라오는 사람 고르기: 판 시드로 섞고, 이번 판에 이미 다녀간 사람은 뒤로 미룬다 */
+  function genPickVisitors(day){
+    var skip = genScripted(), pool = [], i, r, d;
+    for(i=0;i<RESIDENTS.length;i++){
+      r = RESIDENTS[i];
+      if(skip[r.no] || r.no === S.res) continue;
+      if(day === 2 && r.no === '10K-0016') continue;      /* D2엔 경찰이 이미 복도에 있다 */
+      pool.push(r);
+    }
+    var before = {};
+    for(d=1; d<day; d++){
+      var prev = genPickVisitors(d);
+      for(i=0;i<prev.length;i++) before[prev[i].no] = true;
+    }
+    var rng = genRng(genHash(genRunSeed() + '|visitors|' + day));
+    for(i=pool.length-1;i>0;i--){ var j = Math.floor(rng() * (i + 1)); var t = pool[i]; pool[i] = pool[j]; pool[j] = t; }
+    var fresh = [], seen = [];
+    for(i=0;i<pool.length;i++){ (before[pool[i].no] ? seen : fresh).push(pool[i]); }
+    return fresh.concat(seen).slice(0, Math.min(GEN_PER_DAY, GEN_SLOTS.length));
+  }
+  /* 오늘 100층에 올라오는 방문 입주민 */
+  function genVisitorsFor(day){
+    var pool = genPickVisitors(day), i, r;
+    var out = [], n = Math.min(GEN_PER_DAY, pool.length, GEN_SLOTS.length);
+    for(i=0;i<n;i++){
+      r = pool[i];
+      var c = genBuild(r, day), slot = GEN_SLOTS[i];
+      out.push({id:GEN_PREFIX + r.no, kind:'npc', char:GEN_PREFIX + r.no, visitor:true,
+        name:josa(c.name, '과', '와') + ' 대화', x:slot.x, y:slot.y, stat:'사회', diff:3, mins:5, risk:8,
+        eff:{}, loot:[], npc:{name:c.name, line:c.bubble}, out:''});
+    }
+    return out;
+  }
+
   function dlTrust(ch){ return DL.trust[ch] || 0; }
   function dlNode(ch){
     var c = DLG[ch];
@@ -4955,7 +5234,7 @@
     var sys = d.ch === 'room101';
     var h = '<div class="dlog'+(sys?' sys':'')+'">';
     h += '<div class="dlog-fb" aria-hidden="true">'+esc(c.ini || '?')+'</div>';
-    h += '<img class="dlog-art" id="dlogArt" src="characters/'+esc(c.art)+'" alt="'+esc(c.name)+'" decoding="async">';
+    if(c.art) h += '<img class="dlog-art" id="dlogArt" src="characters/'+esc(c.art)+'" alt="'+esc(c.name)+'" decoding="async">';
     h += '<div class="dlog-top-g" aria-hidden="true"></div><div class="dlog-bot-g" aria-hidden="true"></div>';
     h += '<header class="dlog-top"><div class="dt-l">' +
       '<span class="dt-k">D'+S.day+' · 100층'+(sys?' · 철문':'')+'</span>' +
