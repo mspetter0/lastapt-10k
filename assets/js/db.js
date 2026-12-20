@@ -48,6 +48,7 @@
     INVALID_UNIT: '존재하지 않는 호수입니다.',
     NOT_FOUND: '해당 아이디로 신청된 입주권이 없습니다.',
     ADMIN_DENIED: '관리자 비밀번호가 맞지 않습니다.',
+    ADMIN_LOCKED: '비밀번호를 여러 번 틀려 잠시 잠겼습니다. 15분쯤 뒤에 다시 시도해 주세요.',
     NOT_PENDING: '이미 처리된 신청입니다. 목록을 새로고침해 주세요.',
     NOT_ACTIVE: '회수된 세대는 수정할 수 없습니다. 다시 입주시킨 뒤 수정해 주세요.',
     IP_LIMIT: '같은 인터넷에서 오늘 신청이 너무 많았습니다. 24시간 뒤에 다시 시도해 주세요.',
@@ -552,12 +553,31 @@
       lookup: function (handle) {
         return this._rpc('lookup_unit', { p_handle: normalizeHandle(handle) });
       },
+      // 비밀번호는 admin_login 에서만 확인한다(서버가 IP별·전체 실패 횟수를 세어 잠금).
+      // 성공하면 12시간짜리 세션 토큰을 받아 이후 admin_* 요청에 p_key 로 보낸다.
       adminLogin: function (password) {
         var self = this;
-        self.key = String(password || '');
-        return self._rpc('admin_stats', { p_key: self.key }).then(function (r) {
-          return { ok: true, stats: r };
-        }, function (e) { self.key = ''; throw e; });
+        self.key = '';
+        return self._rpc('admin_login', { p_key: String(password || '') }).then(function (r) {
+          if (!r || !r.ok || !r.token) {
+            var code = (r && r.error) === 'ADMIN_LOCKED' ? 'ADMIN_LOCKED' : 'ADMIN_DENIED';
+            var msg;
+            if (code === 'ADMIN_LOCKED' && r && r.retry_after) {
+              msg = '비밀번호를 여러 번 틀려 잠시 잠겼습니다. 약 ' + Math.max(1, Math.ceil(r.retry_after / 60)) + '분 뒤에 다시 시도해 주세요.';
+            } else if (code === 'ADMIN_DENIED' && r && typeof r.remaining === 'number') {
+              msg = MESSAGES.ADMIN_DENIED + (r.remaining > 0 ? ' (잠기기 전 남은 시도 ' + r.remaining + '번)' : ' 여러 번 틀려 15분 동안 잠겼습니다.');
+            }
+            throw err(code, msg);
+          }
+          self.key = r.token;
+          return { ok: true, stats: r.stats, token: r.token };
+        });
+      },
+      adminLogout: function () {
+        var t = this.key;
+        this.key = '';
+        if (!t) return Promise.resolve();
+        return this._rpc('admin_logout', { p_token: t }).catch(function () { /* 만료돼도 무시 */ });
       },
       adminList: function (status) {
         return this._rpc('admin_list', { p_key: this.key, p_status: status || 'ALL' });
@@ -703,6 +723,7 @@
     adminAssign: function (payload) { return adapter.adminAssign(payload); },
     adminRevoke: function (ids, mode) { return adapter.adminRevoke(ids, mode); },
     adminUpdateResident: function (payload) { return adapter.adminUpdateResident(payload); },
+    adminLogout: function () { return adapter.adminLogout ? adapter.adminLogout() : Promise.resolve(); },
     adminKey: function () { return adapter.key || ''; },
     setAdminKey: function (k) { adapter.key = k || ''; return DB; },
     resetMock: function () {
