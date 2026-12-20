@@ -32,6 +32,7 @@ lastapt-10k/
 │  └─ config.example.json     # 복사해서 config.json 으로 (로컬 관리자 비밀번호)
 ├─ supabase/schema.sql        # Supabase 테이블·RLS·RPC 함수 (IP 제한 포함)
 ├─ supabase/admin_update_resident.sql # 관리자 역할 수정·호실 이동 RPC
+├─ supabase/admin_auth.sql    # 관리자 로그인 시도 제한 + 세션 토큰 (admin_auth_cleanup.sql 로 마무리)
 ├─ supabase/game_scores.sql   # 생존 게임 실시간 랭킹 테이블·RLS·submit_game_score RPC
 ├─ apps-script/Code.gs        # Google Sheets 백엔드
 └─ tests/e2e.py               # Playwright E2E (mock 198개 · local 200개 체크)
@@ -230,6 +231,9 @@ python3 tests/e2e.py --backend local
 
 - **mock 모드는 데모 전용**입니다. `config.js`의 `mock.adminKey`는 소스에 그대로 보이므로 실제 운영에 쓰지 마세요.
 - Supabase/GAS/로컬 서버의 관리자 비밀번호는 각 서비스 쪽에만 두고, 프런트엔드 코드에는 넣지 않습니다(입력값은 sessionStorage에만 보관).
+- **관리자 로그인 시도 제한 (Supabase, `supabase/admin_auth.sql`)**: 비밀번호는 `admin_login` 에서만 확인합니다. 같은 IP에서 15분 안에 5번 틀리면 그 IP는 15분 잠기고, 모든 IP를 합쳐 15분 안에 20번 틀리면 전체가 15분 잠깁니다. 맞히면 12시간짜리 세션 토큰을 받아 sessionStorage에는 비밀번호 대신 토큰을 보관하고, 로그아웃하면 서버에서도 토큰을 지웁니다.
+  - 적용: `admin_auth.sql` 실행 → 새 `db.js`·`admin.js` 배포 → 새 화면 로그인 확인 → `admin_auth_cleanup.sql` 실행(이때부터 admin_* 함수가 토큰만 받음).
+  - 누군가 일부러 계속 틀리면 관리자 본인도 최대 15분 잠길 수 있습니다. 급하면 SQL Editor 에서 `delete from public.admin_login_failures;` 로 풀 수 있습니다.
 - IP 한도는 **같은 와이파이를 쓰는 가족**도 함께 묶입니다(기본 3건/24시간). 필요하면 `app_config.apply_max_per_day`로 올리거나 `admin_reset_ip_limit`으로 풀어 주세요.
 - 기기 중복 차단은 브라우저 저장소를 지우면 풀리는 **가벼운 방어**입니다. 저장소를 지워도 IP 한도(3건/24시간)가 남아 도배를 막습니다.
 - 공개 명부에 **인스타그램 아이디와 역할**이 노출됩니다. 신청 화면과 인스타 공지에 이 점을 안내하세요.

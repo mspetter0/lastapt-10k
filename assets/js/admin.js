@@ -69,7 +69,8 @@
     btn.disabled = true;
     btn.textContent = '확인 중…';
     DB.adminLogin(pw).then(function () {
-      try { sessionStorage.setItem(STORE_KEY, pw); } catch (e) { }
+      // 비밀번호 대신 세션 토큰을 보관한다(Supabase). 다른 저장소는 토큰이 곧 비밀번호.
+      try { sessionStorage.setItem(STORE_KEY, DB.adminKey() || pw); } catch (e) { }
       $('admin-pw').value = '';
       showDashboard();
       toast('관리자 인증 완료.');
@@ -84,8 +85,10 @@
 
   $('btn-logout').addEventListener('click', function () {
     try { sessionStorage.removeItem(STORE_KEY); } catch (e) { }
-    DB.setAdminKey('');
-    location.reload();
+    DB.adminLogout().then(function () {
+      DB.setAdminKey('');
+      location.reload();
+    });
   });
 
   /* ---------------- 데이터 ---------------- */
